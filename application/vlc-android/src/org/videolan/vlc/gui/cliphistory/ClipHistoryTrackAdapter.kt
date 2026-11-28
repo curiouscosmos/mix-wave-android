@@ -72,14 +72,20 @@ class ClipHistoryTrackAdapter(
             text = context.getString(R.string.clip_range, clipTimestamp(clip.startMs), clipTimestamp(clip.endMs))
             isCheckable = false
             isClickable = true
+            setEnsureMinTouchTargetSize(false)
+            chipMinHeight = 32.dp.toFloat()
             chipIcon = ContextCompat.getDrawable(context, R.drawable.ic_player_clip)
             isChipIconVisible = true
-            chipIconSize = 16.dp.toFloat()
-            val textColor = themeColor(context, R.attr.font_default, Color.WHITE)
-            val backgroundColor = themeColor(context, R.attr.audio_chips_color, Color.TRANSPARENT)
+            chipIconSize = 15.dp.toFloat()
+            val textColor = ContextCompat.getColor(context, R.color.discourse_catalogue_text)
+            val backgroundColor = ContextCompat.getColor(context, R.color.discourse_card_badge_start)
+            val borderColor = ContextCompat.getColor(context, R.color.discourse_card_badge_border)
+            val accentColor = ContextCompat.getColor(context, R.color.track_card_accent)
             setTextColor(textColor)
             chipBackgroundColor = ColorStateList.valueOf(backgroundColor)
-            chipIconTint = ColorStateList.valueOf(textColor)
+            chipStrokeColor = ColorStateList.valueOf(borderColor)
+            chipStrokeWidth = 1.dp.toFloat()
+            chipIconTint = ColorStateList.valueOf(accentColor)
             contentDescription = context.getString(
                 R.string.clip_history_play_description,
                 clipTimestamp(clip.startMs),

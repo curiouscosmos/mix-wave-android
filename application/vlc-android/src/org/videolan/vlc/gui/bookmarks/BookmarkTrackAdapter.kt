@@ -76,14 +76,20 @@ class BookmarkTrackAdapter(
             isCheckable = false
             isClickable = true
             isLongClickable = true
+            setEnsureMinTouchTargetSize(false)
+            chipMinHeight = 32.dp.toFloat()
             chipIcon = ContextCompat.getDrawable(context, R.drawable.ic_bookmark_marker)
             isChipIconVisible = true
-            chipIconSize = 16.dp.toFloat()
-            val textColor = themeColor(context, R.attr.font_default, Color.WHITE)
-            val backgroundColor = themeColor(context, R.attr.audio_chips_color, Color.TRANSPARENT)
+            chipIconSize = 15.dp.toFloat()
+            val textColor = ContextCompat.getColor(context, R.color.discourse_catalogue_text)
+            val backgroundColor = ContextCompat.getColor(context, R.color.discourse_card_badge_start)
+            val borderColor = ContextCompat.getColor(context, R.color.discourse_card_badge_border)
+            val accentColor = ContextCompat.getColor(context, R.color.track_card_accent)
             setTextColor(textColor)
             chipBackgroundColor = ColorStateList.valueOf(backgroundColor)
-            chipIconTint = ColorStateList.valueOf(textColor)
+            chipStrokeColor = ColorStateList.valueOf(borderColor)
+            chipStrokeWidth = 1.dp.toFloat()
+            chipIconTint = ColorStateList.valueOf(accentColor)
             setOnClickListener { onPlay(track, positionMs) }
             setOnLongClickListener {
                 onDelete(track, positionMs)
