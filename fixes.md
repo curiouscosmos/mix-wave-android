@@ -26,43 +26,43 @@
 
 ## Medium Severity (Audio Glitches / NPEs / Broken UX / Leaks)
 
-- [ ] **6. Audio Mixer volume spike during fade-in**
+- [x] **6. Audio Mixer volume spike during fade-in**
   - **File:** `application/vlc-android/src/org/videolan/vlc/PlaybackService.kt:2096-2128`
   - **Details:** `playAudioMixer()` starts at volume `0` and fades up to `mixerVolume`, but the `MediaPlayer.Event.Playing` listener immediately calls `newPlayer.setVolume(mixerVolume)`, causing an audible spike before `fadeAudioMixer()` steps it back down.
 
-- [ ] **7. Mixer volume not persisted & shows 50% when `PlaybackService.instance` is null**
+- [x] **7. Mixer volume not persisted & shows 50% when `PlaybackService.instance` is null**
   - **File:** `application/vlc-android/src/org/videolan/vlc/gui/audio/AudioBrowserFragment.kt:364-383`
   - **Details:** Adjusting volume before playback starts doesn't persist `KEY_AUDIO_MIXER_VOLUME` to `Settings`, and `update()` hardcodes `service?.mixerVolume ?: 50` instead of reading the saved preference.
 
-- [ ] **8. Mixer Loop toggle re-triggers `OnCheckedChangeListener` recursively**
+- [x] **8. Mixer Loop toggle re-triggers `OnCheckedChangeListener` recursively**
   - **File:** `application/vlc-android/src/org/videolan/vlc/gui/audio/AudioBrowserFragment.kt:380-398`
   - **Details:** Setting `loop.isChecked = ...` inside `update()` fires the `OnCheckedChangeListener`, which calls `setAudioMixerLoop()` and recursively invokes `update()`.
 
-- [ ] **9. Deleted Audio Mixer files persist and fail silently**
+- [x] **9. Deleted Audio Mixer files persist and fail silently**
   - **Files:** `application/vlc-android/src/org/videolan/vlc/providers/medialibrary/AudioMixerProvider.kt:46-49`, `application/vlc-android/src/org/videolan/vlc/PlaybackService.kt:2054-2058`
   - **Details:** Missing files fall back to an abstract `MediaWrapper`, remain selectable, and `mixerPlayer`'s listener ignores `MediaPlayer.Event.EncounteredError` so `mixerEnabled` stays stuck `true`.
 
-- [ ] **10. `DiscourseDownloadStore` NPE when `DownloadManager.query()` returns `null`**
+- [x] **10. `DiscourseDownloadStore` NPE when `DownloadManager.query()` returns `null`**
   - **File:** `application/vlc-android/src/org/videolan/vlc/discourse/DiscourseDownloads.kt:188`, `295`
   - **Details:** `manager.query(...).use { cursor -> ... }` doesn't guard against a `null` `Cursor` (happens if system Download Manager is disabled/unavailable).
 
-- [ ] **11. Unconditional 1-second `DownloadManager` polling in `AudioPlayer`**
+- [x] **11. Unconditional 1-second `DownloadManager` polling in `AudioPlayer`**
   - **File:** `application/vlc-android/src/org/videolan/vlc/gui/audio/AudioPlayer.kt:294-302`
   - **Details:** Runs continuously while `MainActivity` is in the foreground—even when the player is collapsed and no download is active—querying `DownloadManager` on the main dispatcher every second.
 
-- [ ] **12. Activity-scoped `LiveData` observer leak in `AudioPlayer`**
+- [x] **12. Activity-scoped `LiveData` observer leak in `AudioPlayer`**
   - **File:** `application/vlc-android/src/org/videolan/vlc/gui/audio/AudioPlayer.kt:490-494`
   - **Details:** `bookmarkModel.dataset.observe(requireActivity())` should use `viewLifecycleOwner` to avoid duplicate observers on view recreation.
 
-- [ ] **13. Bookmark button disabled alpha overwritten on player slide (landscape/tablet)**
+- [x] **13. Bookmark button disabled alpha overwritten on player slide (landscape/tablet)**
   - **File:** `application/vlc-android/src/org/videolan/vlc/gui/audio/AudioPlayerAnimator.kt:292-294`
   - **Details:** `binding.playerBookmark.alpha = slideOffset` overwrites the `0.4f` disabled alpha set during the 5s cooldown / 20-bookmark limit.
 
-- [ ] **14. Failed like/unlike never shows error toast**
+- [x] **14. Failed like/unlike never shows error toast**
   - **Files:** `application/vlc-android/src/org/videolan/vlc/gui/audio/DiscourseLikesUi.kt:61-72`, `application/vlc-android/src/org/videolan/vlc/discourse/DiscourseRepository.kt:133-180`
   - **Details:** `DiscourseRepository` wraps like/unlike calls in `safely(null)`, swallowing exceptions so `DiscourseLikesUi`'s `catch` block is unreachable.
 
-- [ ] **15. Cold-start Discourse deep link skips `StartActivity` init & has no back stack**
+- [x] **15. Cold-start Discourse deep link skips `StartActivity` init & has no back stack**
   - **File:** `application/vlc-android/src/org/videolan/vlc/StartActivity.kt:164-168`
   - **Details:** Returns early before medialibrary/first-run setup and finishes `StartActivity`, so pressing Back exits the app instead of returning to `MainActivity`.
 

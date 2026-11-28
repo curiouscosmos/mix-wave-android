@@ -45,7 +45,10 @@ class AudioMixerProvider(context: Context, model: SortableModel) : MedialibraryP
             ?.distinct()
             ?.mapNotNull { location ->
                 val uri = Uri.parse(location)
-                medialibrary.getMedia(uri) ?: MLServiceLocator.getAbstractMediaWrapper(uri)
+                medialibrary.getMedia(uri) ?: run {
+                    if (uri.scheme == "file" && uri.path?.let { java.io.File(it).exists() } == false) null
+                    else MLServiceLocator.getAbstractMediaWrapper(uri)
+                }
             }
             ?.filter { query == null || it.title?.lowercase()?.contains(query) == true || it.location.lowercase().contains(query) }
             ?.toList()
@@ -74,7 +77,10 @@ class AudioMixerProvider(context: Context, model: SortableModel) : MedialibraryP
         fun selected(context: Context): MediaWrapper? {
             val location = Settings.getInstance(context).getString(KEY_AUDIO_MIXER_SELECTED, null) ?: return null
             val uri = Uri.parse(location)
-            return Medialibrary.getInstance().getMedia(uri) ?: MLServiceLocator.getAbstractMediaWrapper(uri)
+            return Medialibrary.getInstance().getMedia(uri) ?: run {
+                if (uri.scheme == "file" && uri.path?.let { java.io.File(it).exists() } == false) null
+                else MLServiceLocator.getAbstractMediaWrapper(uri)
+            }
         }
 
         fun select(context: Context, media: MediaWrapper) {

@@ -157,25 +157,31 @@ class DiscourseRepository(
             } }
         }
 
-    suspend fun toggleDiscourseLike(id: String, totalLikes: Int = 0, discourse: Discourse? = null) {
-        if (id in likedDiscourses) {
-            if (unlikeDiscourse(id, totalLikes) != null) favouritesStore.removeDiscourse(id)
+    suspend fun toggleDiscourseLike(id: String, totalLikes: Int = 0, discourse: Discourse? = null): Boolean {
+        return if (id in likedDiscourses) {
+            val succeeded = unlikeDiscourse(id, totalLikes) != null
+            if (succeeded) favouritesStore.removeDiscourse(id)
+            succeeded
         } else {
             val result = likeDiscourse(id, totalLikes)
             if (result != null && discourse != null) {
                 favouritesStore.addDiscourse(discourse.copy(totalLikes = result.totalLikes))
             }
+            result != null
         }
     }
 
-    suspend fun toggleDiscourseAudioLike(id: String, totalLikes: Int = 0, audio: DiscourseAudio? = null) {
-        if (id in likedAudios) {
-            if (unlikeDiscourseAudio(id, totalLikes) != null) favouritesStore.removeTrack(id)
+    suspend fun toggleDiscourseAudioLike(id: String, totalLikes: Int = 0, audio: DiscourseAudio? = null): Boolean {
+        return if (id in likedAudios) {
+            val succeeded = unlikeDiscourseAudio(id, totalLikes) != null
+            if (succeeded) favouritesStore.removeTrack(id)
+            succeeded
         } else {
             val result = likeDiscourseAudio(id, totalLikes)
             if (result != null && audio != null) {
                 favouritesStore.addTrack(audio.copy(totalLikes = result.totalLikes))
             }
+            result != null
         }
     }
 

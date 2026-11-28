@@ -61,8 +61,9 @@ internal class DiscourseLikesUi(private val context: Context, private val owner:
         view.setOnClickListener {
             owner.lifecycleScope.launch {
                 try {
-                    if (audio) repository.toggleDiscourseAudioLike(id, count, audioItem)
+                    val succeeded = if (audio) repository.toggleDiscourseAudioLike(id, count, audioItem)
                     else repository.toggleDiscourseLike(id, count, discourse)
+                    if (!succeeded) Toast.makeText(context, R.string.discourse_like_failed, Toast.LENGTH_LONG).show()
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {

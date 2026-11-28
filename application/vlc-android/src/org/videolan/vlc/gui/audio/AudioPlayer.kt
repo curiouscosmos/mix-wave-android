@@ -292,12 +292,15 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
                     }
                 }
                 while (true) {
-                    playlistModel.currentMediaWrapper?.discourseAudioSnapshot()?.let {
-                        trackDownloads.refresh(listOf(it))
+                    val current = playlistModel.currentMediaWrapper?.discourseAudioSnapshot()
+                    if (current != null && (trackDownloads.hasActiveDownloads() ||
+                            trackDownloads.cachedState(current) == org.videolan.vlc.discourse.DiscourseDownloadState.DOWNLOADING)) {
+                        if (trackDownloads.refresh(listOf(current)).isNotEmpty()) {
+                            updateTrackDownload()
+                            clipEditor?.update()
+                            captions?.update()
+                        }
                     }
-                    updateTrackDownload()
-                    clipEditor?.update()
-                    captions?.update()
                     delay(1_000)
                 }
             }
@@ -489,8 +492,8 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
             bookmarkListDelegate.renameBookmark(media as Bookmark, name)
         }
 
-        bookmarkModel.dataset.observe(requireActivity()) {
-            lifecycleScope.launch {
+        bookmarkModel.dataset.observe(viewLifecycleOwner) {
+            viewLifecycleOwner.lifecycleScope.launch {
                 doUpdate()
             }
         }

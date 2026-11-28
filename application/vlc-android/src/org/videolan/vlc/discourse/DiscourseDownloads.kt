@@ -185,7 +185,7 @@ class DiscourseDownloadStore(context: Context) {
         val next = mutableMapOf<String, Summary>()
         val directory = context.getExternalFilesDir("discourses") ?: context.filesDir
         val seen = mutableSetOf<String>()
-        if (ids.isNotEmpty()) manager.query(DownloadManager.Query().setFilterById(*ids.values.toLongArray())).use { cursor ->
+        if (ids.isNotEmpty()) manager.query(DownloadManager.Query().setFilterById(*ids.values.toLongArray()))?.use { cursor ->
             while (cursor.moveToNext()) {
                 val audioId = audioIds[cursor.long(DownloadManager.COLUMN_ID)] ?: continue
                 seen += audioId
@@ -292,7 +292,7 @@ class DiscourseDownloadStore(context: Context) {
         val exists: Boolean = true
     )
 
-    private fun downloadInfo(id: Long): DownloadInfo = manager.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
+    private fun downloadInfo(id: Long): DownloadInfo = manager.query(DownloadManager.Query().setFilterById(id))?.use { cursor ->
         if (!cursor.moveToFirst()) return@use DownloadInfo(DownloadManager.STATUS_FAILED, null, null, null, exists = false)
         DownloadInfo(
             cursor.int(DownloadManager.COLUMN_STATUS) ?: DownloadManager.STATUS_FAILED,
@@ -300,7 +300,7 @@ class DiscourseDownloadStore(context: Context) {
             cursor.long(DownloadManager.COLUMN_TOTAL_SIZE_BYTES),
             cursor.int(DownloadManager.COLUMN_REASON)
         )
-    }
+    } ?: DownloadInfo(DownloadManager.STATUS_FAILED, null, null, null, exists = false)
 
     private fun downloads(): Map<String, Long> = settings.getStringSet(KEY_DOWNLOADS, emptySet()).orEmpty().mapNotNull {
         val parts = it.split('|', limit = 2)

@@ -2097,9 +2097,16 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
                 when (event.type) {
                     // A mixer that finishes opening after the main player paused must not
                     // resume on its own, and a second pause request must not toggle it back on.
-                    MediaPlayer.Event.Playing -> if (mixerPlayRequested && isPlaying) newPlayer.setVolume(mixerVolume)
-                        else newPlayer.pause()
+                    MediaPlayer.Event.Playing -> if (mixerPlayRequested && isPlaying) {
+                        if (mixerFadeJob?.isActive != true) newPlayer.setVolume(mixerVolume)
+                    } else newPlayer.pause()
                     MediaPlayer.Event.EndReached -> if (mixerLoop && mixerEnabled && isPlaying && canPlayAudioMixer()) restartAudioMixer()
+                    MediaPlayer.Event.EncounteredError -> {
+                        mixerEnabled = false
+                        mixerPlayRequested = false
+                        settings.edit { putBoolean(KEY_AUDIO_MIXER_ENABLED, false) }
+                        stopAudioMixer()
+                    }
                 }
             }
             mixerPlayer = newPlayer

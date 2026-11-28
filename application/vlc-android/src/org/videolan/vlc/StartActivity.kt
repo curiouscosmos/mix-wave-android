@@ -314,12 +314,12 @@ class StartActivity : FragmentActivity() {
             val discourse = withContext(Dispatchers.IO) {
                 DiscourseRepository(this@StartActivity).getDiscourseById(link.discourseId)
             }
+            startApplication(showTvUi(), firstRun = false, upgrade = false, target = 0)
             if (discourse != null) {
                 DiscourseDetailActivity.open(this@StartActivity, discourse, link.audioId, link.clipRange,
                     autoplay = intent.getBooleanExtra(EXTRA_AUTOPLAY_DISCOURSE, false))
             } else {
                 Toast.makeText(this@StartActivity, R.string.discourse_load_failed, Toast.LENGTH_LONG).show()
-                startApplication(showTvUi(), firstRun = false, upgrade = false, target = 0)
             }
             finish()
         }

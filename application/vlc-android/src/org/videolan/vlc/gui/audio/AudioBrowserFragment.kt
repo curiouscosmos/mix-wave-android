@@ -361,27 +361,36 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
             chevron.rotation = if (expanded) 180f else 0f
         }
         loop.isCheckable = true
+        var updatingMixerControls = false
         fun setVolume(value: Int, persist: Boolean = true) {
             val volumeInt = value.coerceIn(1, 100)
             volume.value = volumeInt.toFloat()
             volumeValue.text = "$volumeInt%"
-            if (persist) PlaybackService.instance?.setAudioMixerVolume(volumeInt)
+            if (persist) {
+                PlaybackService.instance?.setAudioMixerVolume(volumeInt)
+                    ?: settings.putSingle(org.videolan.vlc.providers.medialibrary.KEY_AUDIO_MIXER_VOLUME, volumeInt)
+            }
         }
         fun update() {
             val ctx = context ?: return
-            val service = PlaybackService.instance
-            val media = service?.mixerMedia ?: AudioMixerProvider.selected(ctx)
-            selected.text = media?.title
-            banner.visibility = if (media == null) View.GONE else View.VISIBLE
-            val mixerEnabled = service?.mixerEnabled == true
-            toggle.setText(if (mixerEnabled) R.string.audio_mixer_on else R.string.audio_mixer_turn_off)
-            toggle.isSelected = mixerEnabled
-            toggle.setIconResource(if (mixerEnabled) R.drawable.ic_pause_player else R.drawable.ic_play)
-            toggle.isEnabled = media != null
-            loop.isChecked = service?.mixerLoop ?: settings.getBoolean(KEY_AUDIO_MIXER_LOOP, true)
-            loop.isSelected = loop.isChecked
-            loop.setIconResource(if (loop.isChecked) R.drawable.ic_repeat_all else R.drawable.ic_repeat)
-            setVolume(service?.mixerVolume ?: 50, false)
+            updatingMixerControls = true
+            try {
+                val service = PlaybackService.instance
+                val media = service?.mixerMedia ?: AudioMixerProvider.selected(ctx)
+                selected.text = media?.title
+                banner.visibility = if (media == null) View.GONE else View.VISIBLE
+                val mixerEnabled = service?.mixerEnabled == true
+                toggle.setText(if (mixerEnabled) R.string.audio_mixer_on else R.string.audio_mixer_turn_off)
+                toggle.isSelected = mixerEnabled
+                toggle.setIconResource(if (mixerEnabled) R.drawable.ic_pause_player else R.drawable.ic_play)
+                toggle.isEnabled = media != null
+                loop.isChecked = service?.mixerLoop ?: settings.getBoolean(KEY_AUDIO_MIXER_LOOP, true)
+                loop.isSelected = loop.isChecked
+                loop.setIconResource(if (loop.isChecked) R.drawable.ic_repeat_all else R.drawable.ic_repeat)
+                setVolume(service?.mixerVolume ?: settings.getInt(org.videolan.vlc.providers.medialibrary.KEY_AUDIO_MIXER_VOLUME, 50), false)
+            } finally {
+                updatingMixerControls = false
+            }
         }
         volume.addOnChangeListener { _, value, fromUser ->
             if (fromUser) setVolume(value.toInt())
@@ -394,6 +403,7 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
             update()
         }
         loop.addOnCheckedChangeListener { _, checked ->
+            if (updatingMixerControls) return@addOnCheckedChangeListener
             PlaybackService.instance?.setAudioMixerLoop(checked) ?: settings.putSingle(KEY_AUDIO_MIXER_LOOP, checked)
             update()
         }
