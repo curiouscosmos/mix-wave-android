@@ -6,16 +6,20 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.videolan.vlc.PlaybackService
+import org.videolan.vlc.bookmarks.BookmarkStore
 import org.videolan.vlc.discourse.ClipHistoryGroup
 import org.videolan.vlc.discourse.ClipHistoryStore
 import org.videolan.vlc.discourse.DiscourseAudio
 import org.videolan.vlc.discourse.DiscourseFavouritesStore
 import org.videolan.vlc.discourse.DiscourseRepository
+import org.videolan.vlc.discourse.discourseAudioSnapshot
 import org.videolan.vlc.discourse.resolveDiscourseUrl
 import org.videolan.vlc.mediadb.models.ClipHistory
 
 data class ClipHistoryTrack(
     val audioId: String,
+    val discourseId: String?,
     val title: String,
     val subtitle: String?,
     val artwork: String?,
@@ -70,14 +74,19 @@ class ClipHistoryViewModel(application: Application) : AndroidViewModel(applicat
         return groups.map { group -> group.toTrack(cached) }
     }
 
-    private fun audioCache(): Map<String, DiscourseAudio> =
-        (favourites.state.value.tracks.map { it.audio } + repository.recentlyPlayedAudios)
+    private fun audioCache(): Map<String, DiscourseAudio> {
+        val current = PlaybackService.instance?.currentMediaWrapper?.discourseAudioSnapshot()
+        val bookmarked = BookmarkStore.shared(getApplication<Application>()).state.value.mapNotNull { it.audio }
+        return (listOfNotNull(current) + favourites.state.value.tracks.map { it.audio } +
+            repository.recentlyPlayedAudios + bookmarked)
             .associateBy { it.id }
+    }
 
     private fun ClipHistoryGroup.toTrack(cached: Map<String, DiscourseAudio>): ClipHistoryTrack {
         val audio = cached[summary.audioId]
         return ClipHistoryTrack(
             audioId = summary.audioId,
+            discourseId = audio?.discourseId ?: summary.discourseId,
             title = audio?.title?.takeIf { it.isNotBlank() }
                 ?: summary.trackTitle?.takeIf { it.isNotBlank() }
                 ?: summary.audioId,

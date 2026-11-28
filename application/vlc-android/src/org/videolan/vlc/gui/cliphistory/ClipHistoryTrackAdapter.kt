@@ -28,7 +28,7 @@ import org.videolan.vlc.gui.helpers.UiTools
 import org.videolan.vlc.mediadb.models.ClipHistory
 
 class ClipHistoryTrackAdapter(
-    private val onPlay: (ClipHistoryTrack, Long) -> Unit
+    private val onPlay: (ClipHistoryTrack, ClipHistory) -> Unit
 ) : ListAdapter<ClipHistoryTrack, ClipHistoryTrackAdapter.ViewHolder>(Diff) {
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder =
@@ -91,7 +91,7 @@ class ClipHistoryTrackAdapter(
                 clipTimestamp(clip.startMs),
                 clipTimestamp(clip.endMs)
             )
-            setOnClickListener { onPlay(track, clip.startMs) }
+            setOnClickListener { onPlay(track, clip) }
         }
 
         private fun themeColor(context: Context, attr: Int, fallback: Int): Int {

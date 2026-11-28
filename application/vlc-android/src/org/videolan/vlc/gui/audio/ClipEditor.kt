@@ -40,6 +40,7 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
     private var awaitingDownload = saved?.getBoolean("clip_awaiting_download") == true
     private var pendingRange: ClipRange? = if (saved?.getBoolean("clip_history_pending") == true)
         ClipRange(saved.getLong("clip_history_start"), saved.getLong("clip_history_end")) else null
+    private var pendingHistoryRestore: Pair<String, ClipRange>? = null
     private var downloadPrompt: AlertDialog? = null
     private val previewHandler = Handler(Looper.getMainLooper())
     private val previewCheck = object : Runnable {
@@ -213,6 +214,13 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
             audioId = audio?.id
         }
         duration = length
+        pendingHistoryRestore?.let { (targetId, targetRange) ->
+            if (audio?.id == targetId && duration > 0L) {
+                pendingHistoryRestore = null
+                restoreHistory(targetId, targetRange)
+                return
+            }
+        }
         pendingPosition?.let { position ->
             if (awaitingDownload) {
                 if (downloadPrompt?.isShowing != true) requestDownload(position)
@@ -311,13 +319,26 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
     }
 
     fun restoreHistory(id: String, selected: ClipRange) {
-        if (player.playlistModel.currentMediaWrapper?.discourseAudioSnapshot()?.id != id) return
+        val currentAudio = player.playlistModel.currentMediaWrapper?.discourseAudioSnapshot()
+        if (currentAudio?.id != id) {
+            pendingHistoryRestore = id to selected
+            return
+        }
+        pendingHistoryRestore = null
         update()
-        if (!selected.isValid(duration)) {
+        val effectiveDuration = duration.takeIf { it > 0L }
+            ?: currentAudio.durationSeconds?.takeIf { it.isFinite() && it > 0 }?.times(1_000)?.toLong()
+            ?: 0L
+        if (effectiveDuration <= 0L) {
+            pendingHistoryRestore = id to selected
+            return
+        }
+        duration = effectiveDuration
+        if (!selected.isValid(effectiveDuration)) {
             UiTools.snacker(player.requireActivity(), R.string.clip_invalid)
             return
         }
-        val audio = player.playlistModel.currentMediaWrapper?.discourseAudioSnapshot() ?: return
+        val audio = currentAudio
         startActive = true
         if (downloads.verifiedFile(audio) == null) {
             pendingRange = selected
