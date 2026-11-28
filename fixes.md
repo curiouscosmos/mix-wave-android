@@ -2,23 +2,23 @@
 
 ## High Severity (Crashes / Broken Features / Infinite Loops)
 
-- [ ] **1. `BookmarksFragment` & `ClipHistoryFragment` render completely blank**
+- [x] **1. `BookmarksFragment` & `ClipHistoryFragment` render completely blank**
   - **Files:** `application/vlc-android/src/org/videolan/vlc/gui/bookmarks/BookmarksFragment.kt:26-41`, `application/vlc-android/src/org/videolan/vlc/gui/cliphistory/ClipHistoryFragment.kt:26-41`, `application/vlc-android/src/org/videolan/vlc/gui/BaseFragment.kt:31`
   - **Details:** Neither fragment overrides `onCreateView()` to inflate `R.layout.fragment_bookmarks` / `R.layout.fragment_clip_history`, and `BaseFragment` does not inflate a layout either. `onCreateView()` returns `null`, so `onViewCreated()` never runs.
 
-- [ ] **2. `DiscourseClipService` hangs forever when downloading a track for clipping**
+- [x] **2. `DiscourseClipService` hangs forever when downloading a track for clipping**
   - **Files:** `application/vlc-android/src/org/videolan/vlc/discourse/DiscourseClipService.kt:95-105`, `application/vlc-android/src/org/videolan/vlc/discourse/DiscourseDownloads.kt:78-81`
   - **Details:** Inside `while (source == null)`, `downloads.progress(audio)` reads the stale in-memory `cache[audio.id]` without refreshing from `DownloadManager`. Progress stays indeterminate forever, and if the download fails, `progress.state` never becomes `FAILED`, causing an infinite 1-second loop until Android's `dataSync` FGS timeout kills the service.
 
-- [ ] **3. Detached-fragment crash in `AudioPlayer.updatePlayPause()` → `updatePlayerActions()`**
+- [x] **3. Detached-fragment crash in `AudioPlayer.updatePlayPause()` → `updatePlayerActions()`**
   - **File:** `application/vlc-android/src/org/videolan/vlc/gui/audio/AudioPlayer.kt:811-838`
   - **Details:** `updatePlayPause()` calls `updatePlayerActions()` (which unconditionally calls `requireContext()` and `getString()`) **before** its `val ctx = context ?: return` guard. Firing during fragment teardown or config change throws `IllegalStateException`.
 
-- [ ] **4. Detached-fragment crash after network call in `AudioPlayer` "Discourse" button**
+- [x] **4. Detached-fragment crash after network call in `AudioPlayer` "Discourse" button**
   - **File:** `application/vlc-android/src/org/videolan/vlc/gui/audio/AudioPlayer.kt:434-449`
   - **Details:** Uses `lifecycleScope.launch` (up to 15s network timeout) and then calls `requireContext()` / `requireActivity()` without checking attachment or using `viewLifecycleOwner.lifecycleScope`.
 
-- [ ] **5. `AudioBrowserFragment` view leak & detached-fragment crash in `startMixerService()`**
+- [x] **5. `AudioBrowserFragment` view leak & detached-fragment crash in `startMixerService()`**
   - **File:** `application/vlc-android/src/org/videolan/vlc/gui/audio/AudioBrowserFragment.kt:370-399`, `681-688`
   - **Details:** `refreshMixerControls` captures view references and `requireContext()` and is never cleared in `onDestroyView()`. `startMixerService()` awaits `PlaybackService.serviceFlow` on `lifecycleScope` and invokes `refreshMixerControls?.invoke()`, crashing if the view is destroyed/detached while the service starts.
 

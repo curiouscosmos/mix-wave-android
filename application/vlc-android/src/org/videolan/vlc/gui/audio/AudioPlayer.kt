@@ -434,16 +434,18 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
         binding.playerDiscourse?.setOnClickListener {
             val media = playlistModel.currentMediaWrapper ?: return@setOnClickListener
             val ids = media.discoursePlaybackIds() ?: return@setOnClickListener
-            lifecycleScope.launch {
+            val appContext = context?.applicationContext ?: return@setOnClickListener
+            viewLifecycleOwner.lifecycleScope.launch {
                 try {
-                    val repository = org.videolan.vlc.discourse.DiscourseRepository(requireContext())
+                    val repository = org.videolan.vlc.discourse.DiscourseRepository(appContext)
                     val discourse = repository.recentlyPlayedDiscourses.firstOrNull { it.id == ids.discourseId }
                         ?: repository.getDiscourses(search = playlistModel.album).data.firstOrNull { it.id == ids.discourseId }
-                    if (discourse != null) DiscourseDetailActivity.open(requireContext(), discourse)
-                    else UiTools.snacker(requireActivity(), R.string.player_discourse_unavailable)
+                    val hostActivity = activity ?: return@launch
+                    if (discourse != null) DiscourseDetailActivity.open(hostActivity, discourse)
+                    else UiTools.snacker(hostActivity, R.string.player_discourse_unavailable)
                 } catch (error: Exception) {
                     if (error is kotlinx.coroutines.CancellationException) throw error
-                    UiTools.snacker(requireActivity(), R.string.player_action_failed)
+                    activity?.let { UiTools.snacker(it, R.string.player_action_failed) }
                 }
             }
         }
@@ -809,24 +811,25 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
     }
 
     private fun updatePlayerActions() {
+        val ctx = context ?: return
         captions?.update()
         clipEditor?.update()
         updateTrackDownload()
         val media = playlistModel.currentMediaWrapper ?: return
         val ids = media.discoursePlaybackIds()
-        val repository = org.videolan.vlc.discourse.DiscourseRepository(requireContext())
+        val repository = org.videolan.vlc.discourse.DiscourseRepository(ctx)
         val target = ids?.let { org.videolan.vlc.discourse.DiscourseLikesStore.Target(it.audioId, true) }
         val liked = if (ids == null) media.isFavorite else ids.audioId in repository.likedAudios
         binding.playerLike?.isEnabled = target !in repository.likes.value.pending
         binding.playerLike?.setCompoundDrawablesRelativeWithIntrinsicBounds(
             if (liked) R.drawable.ic_header_media_favorite else R.drawable.ic_header_media_favorite_outline, 0, 0, 0)
         binding.playerLike?.compoundDrawableTintList = android.content.res.ColorStateList.valueOf(
-            if (liked) android.graphics.Color.parseColor("#EF3831") else requireContext().getColor(R.color.player_like_outline_tint))
+            if (liked) android.graphics.Color.parseColor("#EF3831") else ctx.getColor(R.color.player_like_outline_tint))
         val count = repository.likes.value.counts[target]
             ?: repository.recentlyPlayedAudios.firstOrNull { it.id == ids?.audioId }?.totalLikes ?: 0
         binding.playerLike?.text = if (ids == null) ""
             else org.videolan.vlc.discourse.formatDiscourseLikes(count)
-        binding.playerLike?.contentDescription = if (ids == null) getString(R.string.player_like_label) else getString(
+        binding.playerLike?.contentDescription = if (ids == null) ctx.getString(R.string.player_like_label) else ctx.getString(
             if (liked) R.string.discourse_unlike_description else R.string.discourse_like_description,
             media.title.orEmpty(), count)
         binding.playerDiscourse?.isEnabled = ids != null
@@ -834,8 +837,8 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
     }
 
     private fun updatePlayPause() {
-        updatePlayerActions()
         val ctx = context ?: return
+        updatePlayerActions()
         val playing = playlistModel.playing
         val text = ctx.getString(if (playing) R.string.pause else R.string.play)
 

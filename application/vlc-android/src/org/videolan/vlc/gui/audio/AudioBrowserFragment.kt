@@ -31,7 +31,6 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
-import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.lifecycle.asFlow
@@ -68,6 +67,7 @@ import org.videolan.vlc.databinding.AudioBrowserBinding
 import org.videolan.vlc.gui.AudioPlayerContainerActivity
 import org.videolan.vlc.gui.ContentActivity
 import org.videolan.vlc.gui.HeaderMediaListActivity
+import org.videolan.vlc.gui.MainActivity
 import org.videolan.vlc.gui.SecondaryActivity
 import org.videolan.vlc.gui.dialogs.CONFIRM_PERMISSION_CHANGED
 import org.videolan.vlc.gui.dialogs.CURRENT_SORT
@@ -115,6 +115,7 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
     private lateinit var mixerAdapter: AudioBrowserAdapter
     private lateinit var playlistModel: PlaylistModel
     private var mixerTouchHelper: ItemTouchHelper? = null
+    private var mixerEmptyState: View? = null
     private var refreshMixerControls: (() -> Unit)? = null
     private var playlistDisplayMode: ImageButton? = null
 
@@ -203,6 +204,8 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
             it.onAnyChange { updateEmptyView() }
         }
         binding.audioEmptyLoading.grantPermissionButtonText = getString(R.string.allow_audio_access)
+        binding.audioEmptyLoading.permissionText = getString(R.string.permission_audio_explanation)
+        binding.audioEmptyLoading.showPickFileButton = false
         binding.audioEmptyLoading.setOnGrantPermissionClickListener {
             PermissionListDialog.newInstance().show(parentFragmentManager, "PermissionListDialog")
         }
@@ -341,7 +344,6 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
         val selected = view.findViewById<TextView>(R.id.audio_mixer_selected)
         val toggle = view.findViewById<MaterialButton>(R.id.audio_mixer_off)
         val loop = view.findViewById<MaterialButton>(R.id.audio_mixer_loop)
-        val more = view.findViewById<ImageButton>(R.id.audio_mixer_more)
         val volume = view.findViewById<Slider>(R.id.audio_mixer_volume)
         val volumeValue = view.findViewById<TextView>(R.id.audio_mixer_volume_value)
         val volumeDown = view.findViewById<MaterialButton>(R.id.audio_mixer_volume_down)
@@ -349,6 +351,10 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
         val banner = view.findViewById<View>(R.id.audio_mixer_selected_banner)
         val panelBody = view.findViewById<View>(R.id.audio_mixer_panel_body)
         val chevron = view.findViewById<View>(R.id.audio_mixer_panel_chevron)
+        mixerEmptyState = view.findViewById(R.id.audio_mixer_empty_state)
+        view.findViewById<MaterialButton>(R.id.audio_mixer_go_local).setOnClickListener {
+            (requireActivity() as? MainActivity)?.openDiscoursesLocal()
+        }
         view.findViewById<View>(R.id.audio_mixer_panel_header).setOnClickListener {
             val expanded = panelBody.visibility != View.VISIBLE
             panelBody.visibility = if (expanded) View.VISIBLE else View.GONE
@@ -362,8 +368,9 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
             if (persist) PlaybackService.instance?.setAudioMixerVolume(volumeInt)
         }
         fun update() {
+            val ctx = context ?: return
             val service = PlaybackService.instance
-            val media = service?.mixerMedia ?: AudioMixerProvider.selected(requireContext())
+            val media = service?.mixerMedia ?: AudioMixerProvider.selected(ctx)
             selected.text = media?.title
             banner.visibility = if (media == null) View.GONE else View.VISIBLE
             val mixerEnabled = service?.mixerEnabled == true
@@ -374,7 +381,6 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
             loop.isChecked = service?.mixerLoop ?: settings.getBoolean(KEY_AUDIO_MIXER_LOOP, true)
             loop.isSelected = loop.isChecked
             loop.setIconResource(if (loop.isChecked) R.drawable.ic_repeat_all else R.drawable.ic_repeat)
-            more.isEnabled = AudioMixerProvider.count(requireContext()) > 0
             setVolume(service?.mixerVolume ?: 50, false)
         }
         volume.addOnChangeListener { _, value, fromUser ->
@@ -391,30 +397,6 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
             PlaybackService.instance?.setAudioMixerLoop(checked) ?: settings.putSingle(KEY_AUDIO_MIXER_LOOP, checked)
             update()
         }
-        fun clearMixer() {
-            val snapshot = AudioMixerProvider.snapshot(requireContext())
-            AudioMixerProvider.clear(requireContext())
-            PlaybackService.instance?.clearAudioMixer()
-            mixerAdapter.currentMedia = null
-            viewModel.mixerTracksProvider.refresh()
-            updateTabs()
-            update()
-            UiTools.snackerConfirm(requireActivity(), getString(R.string.audio_mixer_cleared), confirmMessage = R.string.undo) {
-                AudioMixerProvider.replace(requireContext(), snapshot)
-                viewModel.mixerTracksProvider.refresh()
-                updateTabs()
-                update()
-            }
-        }
-        more.setOnClickListener {
-            PopupMenu(requireContext(), more).apply {
-                menu.add(R.string.audio_mixer_clear).setOnMenuItemClickListener {
-                    clearMixer()
-                    true
-                }
-                show()
-            }
-        }
         refreshMixerControls = ::update
         update()
     }
@@ -429,6 +411,7 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
                 else {
                     swipeRefreshLayout.isEnabled = (getCurrentRV().layoutManager as LinearLayoutManager).findFirstVisibleItemPosition() <= 0
                     binding.songsFastScroller.setRecyclerView(getCurrentRV(), viewModel.providers[currentTab])
+                    updateEmptyView()
                 }
             }
         }
@@ -457,6 +440,7 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
     }
 
     override fun onDestroyView() {
+        refreshMixerControls = null
         observedProviders.clear()
         showMainPlayerIfNeeded()
         super.onDestroyView()
@@ -511,8 +495,15 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
             ?: if (viewModel.providers[currentTab].onlyFavorites) getString(R.string.nofav)
             else if (emptyTracks) getString(R.string.local_audio_empty)
             else getString(R.string.nomedia)
-        if (currentTab == MIXER_TAB && viewModel.filterQuery == null) binding.audioEmptyLoading.emptyText = getString(R.string.audio_mixer_empty)
-        binding.audioEmptyLoading.state = when {
+        val missingPermission = !Permissions.canReadStorage(requireActivity()) ||
+                !Permissions.canReadAudios(AppContextProvider.appContext)
+        val mixerTab = currentTab == MIXER_TAB
+        val mixerEmpty = mixerTab && (AudioMixerProvider.count(requireContext()) == 0 ||
+                (empty && (missingPermission || viewModel.providers[MIXER_TAB].loading.value != true)))
+        binding.audioEmptyLoading.showNoMedia = !mixerTab
+        if (mixerEmpty) {
+            binding.audioEmptyLoading.state = EmptyLoadingState.NONE
+        } else binding.audioEmptyLoading.state = when {
             !Permissions.canReadStorage(requireActivity()) && empty -> EmptyLoadingState.MISSING_PERMISSION
             !Permissions.canReadAudios(AppContextProvider.appContext) && empty -> EmptyLoadingState.MISSING_AUDIO_PERMISSION
             viewModel.providers[currentTab].loading.value == true && empty -> EmptyLoadingState.LOADING
@@ -520,8 +511,9 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
             emptyAt(currentTab) && viewModel.filterQuery?.isNotEmpty() == true -> EmptyLoadingState.EMPTY_SEARCH
             emptyAt(currentTab) -> EmptyLoadingState.EMPTY
             else -> EmptyLoadingState.NONE
-
         }
+        mixerEmptyState?.visibility = if (mixerEmpty) View.VISIBLE else View.GONE
+        lists.getOrNull(MIXER_TAB)?.visibility = if (mixerEmpty) View.GONE else View.VISIBLE
     }
 
     override fun setupTabLayout() {
@@ -689,8 +681,9 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
     }
 
     private fun startMixerService(media: MediaWrapper) {
-        PlaybackService.start(requireContext())
-        lifecycleScope.launch {
+        val ctx = context ?: return
+        PlaybackService.start(ctx)
+        viewLifecycleOwner.lifecycleScope.launch {
             PlaybackService.serviceFlow.filterNotNull().first().playInAudioMixer(media)
             refreshMixerControls?.invoke()
             if (currentTab == MIXER_TAB) setFabPlayVisibility(false)

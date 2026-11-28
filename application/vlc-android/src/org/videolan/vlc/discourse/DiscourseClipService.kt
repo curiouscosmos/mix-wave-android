@@ -96,6 +96,7 @@ class DiscourseClipService : Service() {
                     var source = downloads.verifiedFile(audio)
                     while (source == null) {
                         ensureActive()
+                        downloads.refresh(listOf(audio))
                         val progress = downloads.progress(audio)
                         check(progress.state != DiscourseDownloadState.FAILED) { "Source download failed" }
                         mutableStatus.value = ClipExportStatus(R.string.clip_downloading_source, progress.percent)
