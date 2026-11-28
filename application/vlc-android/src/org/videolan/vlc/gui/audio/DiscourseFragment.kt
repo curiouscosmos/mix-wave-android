@@ -202,6 +202,10 @@ class DiscourseFragment : BaseFragment() {
             }
         })
         header.findViewById<ImageButton>(R.id.discourse_back).setOnClickListener { model.back() }
+        view.findViewById<ImageButton>(R.id.discourse_detail_floating_back).apply {
+            isVisible = detailOnly
+            setOnClickListener { requireActivity().finish() }
+        }
         backCallback = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() = model.back()
         }

@@ -131,25 +131,40 @@
         </org.videolan.vlc.gui.view.SwipeRefreshLayout>
     </LinearLayout>
 
-    <LinearLayout
+    <FrameLayout
         android:id="@+id/discourse_detail"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:orientation="vertical"
         android:visibility="gone">
 
         <org.videolan.vlc.gui.view.SwipeRefreshLayout
             android:id="@+id/discourse_tracks_swipe"
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1">
+            android:layout_height="match_parent">
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/discourse_tracks"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
         </org.videolan.vlc.gui.view.SwipeRefreshLayout>
-    </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/discourse_detail_floating_back"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_gravity="top|start"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/discourse_back_button_background"
+            android:contentDescription="@string/back"
+            android:elevation="4dp"
+            android:foreground="?attr/selectableItemBackgroundBorderless"
+            android:padding="8dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_arrow_back"
+            android:visibility="gone"
+            app:tint="#FFFFFF" />
+    </FrameLayout>
 
     <LinearLayout
         android:id="@+id/discourse_state"

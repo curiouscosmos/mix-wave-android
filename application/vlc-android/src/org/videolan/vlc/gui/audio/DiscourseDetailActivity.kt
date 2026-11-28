@@ -67,17 +67,11 @@ class DiscourseDetailActivity : ContentActivity() {
             WindowInsetsCompat.CONSUMED
         }
         initAudioPlayerContainerActivity()
+        findViewById<View>(R.id.appbar).visibility = View.GONE
         findViewById<View>(R.id.fragment_placeholder).apply {
-            (layoutParams as CoordinatorLayout.LayoutParams).behavior = AppBarLayout.ScrollingViewBehavior()
+            (layoutParams as CoordinatorLayout.LayoutParams).behavior = null
         }
-        val toolbarBackground = getColor(R.color.discourse_detail_background_start)
-        val toolbarForeground = getColor(R.color.discourse_catalogue_text)
-        toolbar.setBackgroundColor(toolbarBackground)
-        toolbar.setTitleTextColor(toolbarForeground)
-        toolbar.navigationIcon?.mutate()?.setTint(toolbarForeground)
-        (toolbar.layoutParams as AppBarLayout.LayoutParams).scrollFlags = 0
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.title = ""
+        supportActionBar?.hide()
         if (supportFragmentManager.findFragmentById(R.id.fragment_placeholder) == null) {
             val discourse = intent.parcelable<Discourse>(ARG_DISCOURSE) ?: run { finish(); return }
             supportFragmentManager.beginTransaction().add(R.id.fragment_placeholder,
