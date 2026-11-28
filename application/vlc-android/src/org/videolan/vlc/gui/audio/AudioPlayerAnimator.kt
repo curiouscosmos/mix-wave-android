@@ -289,6 +289,7 @@ internal class AudioPlayerAnimator : IAudioPlayerAnimator, LifecycleObserver {
         binding.contentLayout.setBackgroundResource(if (slideOffset == 0f) android.R.color.transparent else R.drawable.audio_player_screen_background)
         binding.backgroundView.alpha = slideOffset * if (binding.expandedActions != null) 0.55f else 1f
         binding.expandedActions?.alpha = slideOffset
+        binding.bookmarkStampContainer.alpha = slideOffset
         if (binding.expandedActions == null) {
             binding.playerClip.alpha = slideOffset
             binding.playerBookmark.alpha = slideOffset * if (binding.playerBookmark.isEnabled) 1f else 0.4f

@@ -723,7 +723,8 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
             updateBookmarkUi()
             return
         }
-        val position = service.getTime()
+        val position = (if (isDragging || previewingSeek) binding.timeline.progress.toLong()
+        else service.getTime().takeIf { it > 0L } ?: binding.timeline.progress.toLong()).coerceAtLeast(0L)
         if (position <= 0L) return
         val track = media.toBookmarkedTrack(requireContext()) ?: return
         val outcome = bookmarkStore.add(track, position).outcome
@@ -735,8 +736,10 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
                     delay(BOOKMARK_COOLDOWN_MS)
                     if (isAdded && ::binding.isInitialized) updateBookmarkButton()
                 }
-                if (outcome == BookmarkAddOutcome.ADDED)
+                if (outcome == BookmarkAddOutcome.ADDED) {
                     binding.playerBookmark.announceForAccessibility(getString(R.string.bookmark_added))
+                    activity?.let { UiTools.snacker(it, getString(R.string.bookmark_added)) }
+                }
             }
             BookmarkAddOutcome.LIMIT_REACHED, BookmarkAddOutcome.INVALID -> Unit
         }
@@ -771,13 +774,37 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
     }
 
     private fun updateBookmarkMarkers() {
-        val stamps = playlistModel.currentMediaWrapper?.bookmarkKey()?.let(bookmarkStore::stampsFor).orEmpty()
-        val duration = playlistModel.service?.length
-            ?: playlistModel.currentMediaWrapper?.length
+        val key = playlistModel.currentMediaWrapper?.bookmarkKey()
+        val stamps = key?.let(bookmarkStore::stampsFor).orEmpty()
+        val duration = playlistModel.service?.length?.takeIf { it > 0L }
+            ?: playlistModel.currentMediaWrapper?.length?.takeIf { it > 0L }
+            ?: binding.timeline.max.toLong().takeIf { it > 0L }
             ?: 0L
-        BookmarkTimelineRenderer.render(binding.bookmarkStampContainer, duration, stamps) {
-            playlistModel.service?.setTime(it)
-        }
+        BookmarkTimelineRenderer.render(
+            container = binding.bookmarkStampContainer,
+            timeline = binding.timeline,
+            durationMs = duration,
+            stamps = stamps,
+            onSeek = { positionMs ->
+                val service = playlistModel.service ?: return@render
+                binding.timeline.progress = positionMs.toInt()
+                binding.time.text = Tools.millisToString(positionMs)
+                service.seek(positionMs, fromUser = true, fast = true)
+            },
+            onDelete = { positionMs ->
+                val ctx = context ?: return@render
+                val trackKey = playlistModel.currentMediaWrapper?.bookmarkKey() ?: return@render
+                androidx.appcompat.app.AlertDialog.Builder(ctx)
+                    .setTitle(R.string.bookmark_delete_title)
+                    .setMessage(getString(R.string.bookmark_delete_message, Tools.millisToString(positionMs)))
+                    .setPositiveButton(R.string.delete) { _, _ ->
+                        bookmarkStore.remove(trackKey, positionMs)
+                        activity?.let { UiTools.snacker(it, R.string.bookmark_deleted) }
+                    }
+                    .setNegativeButton(R.string.cancel, null)
+                    .show()
+            }
+        )
     }
 
     private var wasPlaying = true
@@ -923,6 +950,7 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
         binding.length.text = if (showRemainingTime) Tools.millisToString(progress.time - progress.length) else progress.lengthText
         binding.timeline.max = progress.length.toInt()
         (binding.progressBar as android.widget.ProgressBar).max = progress.length.toInt()
+        if (progress.length > 0L && binding.bookmarkStampContainer.tag == null) updateBookmarkMarkers()
 
         if (!previewingSeek) {
             val displayTime = progress.timeText
