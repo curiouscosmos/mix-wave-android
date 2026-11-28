@@ -9,8 +9,8 @@
         <EditText android:textColor="?attr/font_default" android:id="@+id/clip_end" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1" android:gravity="center" android:padding="0dp" android:singleLine="true" android:textSize="14sp" android:inputType="datetime|time" android:imeOptions="actionDone" android:selectAllOnFocus="true" android:contentDescription="@string/clip_end" />
         <Button android:textColor="?attr/font_default" android:id="@+id/clip_end_plus" style="?android:attr/borderlessButtonStyle" android:layout_width="48dp" android:layout_height="48dp" android:minWidth="0dp" android:padding="0dp" android:text="+" android:contentDescription="@string/clip_end_plus" />
     </LinearLayout>
-    <!-- The player's existing seekbar and bracket overlay occupy this space. -->
-    <Space android:layout_width="match_parent" android:layout_height="48dp" />
+    <!-- The player's existing seekbar, bookmark stamps, and bracket overlay occupy this space. -->
+    <Space android:layout_width="match_parent" android:layout_height="80dp" />
     <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center_vertical" android:orientation="horizontal">
         <TextView android:textColor="?attr/font_default" android:id="@+id/clip_duration" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:textSize="14sp" />
         <com.google.android.material.button.MaterialButton android:id="@+id/clip_cut" android:layout_width="wrap_content" android:layout_height="48dp" android:text="@string/clip_cut" android:textAllCaps="false" android:textColor="@android:color/white" android:backgroundTint="?attr/colorPrimary" app:icon="@drawable/ic_player_clip" app:iconTint="@android:color/white" app:cornerRadius="24dp" />

@@ -349,9 +349,6 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
         userVisibleHint = true
         binding.timeline.setOnSeekBarChangeListener(timelineListener)
         if (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK != android.content.res.Configuration.UI_MODE_NIGHT_YES) {
-            val timelineTint = android.content.res.ColorStateList.valueOf(requireContext().getColor(R.color.mini_player_control))
-            binding.timeline.progressTintList = timelineTint
-            binding.timeline.thumbTintList = timelineTint
             binding.timeline.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(requireContext().getColor(R.color.mini_player_progress_inactive))
         }
         (binding.progressBar as? SeekBar)?.setOnSeekBarChangeListener(timelineListener)
