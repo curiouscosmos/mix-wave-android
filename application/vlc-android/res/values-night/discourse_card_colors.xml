@@ -8,4 +8,5 @@
     <color name="discourse_card_badge_start">#654441</color>
     <color name="discourse_card_badge_end">#503330</color>
     <color name="discourse_card_badge_border">#79514B</color>
+    <color name="discourse_card_heart_outline">#D8C8C5</color>
 </resources>

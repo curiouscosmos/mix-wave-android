@@ -89,13 +89,18 @@ internal class DiscourseLikesUi(private val context: Context, private val owner:
             binding.target.audio && !binding.card -> context.getColor(
                 if (liked) R.color.track_card_accent else R.color.discourse_track_secondary
             )
-            !liked && binding.card -> context.getColor(R.color.discourse_card_secondary)
+            !liked && binding.card -> context.getColor(R.color.discourse_card_heart_outline)
             else -> Color.parseColor(if (liked) "#FF5269" else "#BEA8AA")
         }
-        val drawable = AppCompatResources.getDrawable(context,
-            if (liked) R.drawable.ic_header_media_favorite
-            else if (binding.card) R.drawable.ic_discourse_heart else R.drawable.ic_header_media_favorite_outline)!!.mutate()
+        val drawable = DrawableCompat.wrap(
+            AppCompatResources.getDrawable(
+                context,
+                if (liked) R.drawable.ic_header_media_favorite
+                else if (binding.card) R.drawable.ic_discourse_heart else R.drawable.ic_header_media_favorite_outline
+            )!!.mutate()
+        )
         DrawableCompat.setTint(drawable, color)
+        view.compoundDrawableTintList = ColorStateList.valueOf(color)
         val sizeDp = when {
             binding.card -> 22
             binding.target.audio && (view.parent as? View)?.findViewById<View>(R.id.discourse_track_image) != null -> 40

@@ -265,8 +265,15 @@ class MainActivity : ContentActivity(),
     }
 
     override fun onPrepareOptionsMenu(menu: Menu?): Boolean {
+        val isHome = currentFragmentId == R.id.nav_audio
         menu?.findItem(R.id.ml_menu_refresh)?.isVisible = Permissions.canReadStorage(this)
-        menu?.findItem(R.id.ml_menu_discourse_search)?.isVisible = currentFragmentId == R.id.nav_audio
+        menu?.findItem(R.id.ml_menu_discourse_search)?.apply {
+            isVisible = isHome
+            if (isHome) icon?.mutate()?.setTint(android.graphics.Color.WHITE)
+        }
+        val overflowColor = if (isHome) android.graphics.Color.WHITE
+            else UiTools.getColorFromAttribute(this, R.attr.colorControlNormal)
+        toolbar.overflowIcon?.mutate()?.setTint(overflowColor)
         return super.onPrepareOptionsMenu(menu)
     }
 
