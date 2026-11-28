@@ -37,6 +37,7 @@ import org.videolan.tools.Settings
 import org.videolan.vlc.PlaybackService
 import org.videolan.vlc.R
 import org.videolan.vlc.RendererDelegate
+import org.videolan.vlc.gui.audio.ListeningStatsActivity
 import org.videolan.vlc.gui.browser.MLStorageBrowserFragment
 import org.videolan.vlc.gui.dialogs.RenderersDialog
 import org.videolan.vlc.gui.helpers.UiTools
@@ -125,6 +126,20 @@ open class ContentActivity : AudioPlayerContainerActivity(), SearchView.OnQueryT
             R.id.ml_menu_filter -> {
                 if (!item.isActionViewExpanded) setSearchVisibility(true)
                 return super.onOptionsItemSelected(item)
+            }
+            R.id.ml_menu_bookmarks -> {
+                startActivity(Intent(this, SecondaryActivity::class.java)
+                    .putExtra(SecondaryActivity.KEY_FRAGMENT, SecondaryActivity.BOOKMARKS))
+                return true
+            }
+            R.id.ml_menu_clip_history -> {
+                startActivity(Intent(this, SecondaryActivity::class.java)
+                    .putExtra(SecondaryActivity.KEY_FRAGMENT, SecondaryActivity.CLIP_HISTORY))
+                return true
+            }
+            R.id.ml_menu_listening_stats -> {
+                startActivity(Intent(this, ListeningStatsActivity::class.java))
+                return true
             }
             R.id.ml_menu_preferences -> {
                 startActivityForResult(Intent(this, PreferencesActivity::class.java), ACTIVITY_RESULT_PREFERENCES)
