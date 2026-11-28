@@ -144,16 +144,39 @@
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="12dp">
+            android:paddingHorizontal="12dp"
+            android:weightSum="2">
 
-            <com.google.android.material.button.MaterialButton android:id="@+id/discourse_play_all" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="@string/play_all" android:textColor="#FFFFFF" app:backgroundTint="#CD263D" app:icon="@drawable/ic_play_all" app:iconSize="20dp" app:iconTint="#FFFFFF" />
             <com.google.android.material.button.MaterialButton
-                app:strokeColor="@color/discourse_catalogue_accent" app:strokeWidth="1dp" app:backgroundTint="@color/discourse_catalogue_surface_end" android:textColor="@color/discourse_catalogue_text"
-                android:id="@+id/discourse_download_all"
-                android:layout_width="0dp" android:layout_weight="1" android:layout_marginStart="8dp"
+                android:id="@+id/discourse_play_all"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:minHeight="54dp"
+                android:text="@string/play_all"
+                android:textColor="#FFFFFF"
+                app:backgroundTint="#CD263D"
+                app:cornerRadius="10dp"
+                app:icon="@drawable/ic_play_all"
+                app:iconGravity="textStart"
+                app:iconSize="20dp"
+                app:iconTint="#FFFFFF" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/discourse_download_all"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:minHeight="54dp"
+                android:text="@string/discourse_download_all"
+                android:textColor="@color/discourse_catalogue_text"
                 android:visibility="gone"
-                android:text="@string/discourse_download_all" />
+                app:backgroundTint="@color/discourse_catalogue_surface_end"
+                app:cornerRadius="10dp"
+                app:strokeColor="@color/discourse_catalogue_accent"
+                app:strokeWidth="1dp" />
 
         </LinearLayout>
 
