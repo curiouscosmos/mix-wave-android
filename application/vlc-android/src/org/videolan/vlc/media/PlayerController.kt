@@ -436,8 +436,11 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
         listenToPlayer()
         // Stopping an unresponsive native input must not block navigation or the replacement player.
         launch(Dispatchers.IO) {
-            old.stop()
-            old.release()
+            try {
+                old.stop()
+            } finally {
+                old.release()
+            }
         }
         recoveringInput = true
         reconnectFailed = false

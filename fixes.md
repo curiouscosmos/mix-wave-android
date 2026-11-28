@@ -70,14 +70,14 @@
 
 ## Low Severity
 
-- [ ] **16. `DebugLogService` missing `foregroundServiceType` on Android 14+**
+- [x] **16. `DebugLogService` missing `foregroundServiceType` on Android 14+**
   - **File:** `application/vlc-android/AndroidManifest.xml:1187-1188`
   - **Details:** Missing `android:foregroundServiceType="specialUse"` and `FOREGROUND_SERVICE_SPECIAL_USE`.
 
-- [ ] **17. Native `MediaPlayer` leak if `old.stop()` throws in `PlayerController.recoverAudioPlayback()`**
+- [x] **17. Native `MediaPlayer` leak if `old.stop()` throws in `PlayerController.recoverAudioPlayback()`**
   - **File:** `application/vlc-android/src/org/videolan/vlc/media/PlayerController.kt:438-441`
   - **Details:** Needs `try { old.stop() } finally { old.release() }`.
 
-- [ ] **18. Out-of-bounds `index` bug in `PlaylistManager.playIndex()`**
+- [x] **18. Out-of-bounds `index` bug in `PlaylistManager.playIndex()`**
   - **File:** `application/vlc-android/src/org/videolan/vlc/media/PlaylistManager.kt:581-588`
   - **Details:** Clamps `currentIndex = 0` but still calls `mediaList.getMedia(index)`.

@@ -585,7 +585,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
             0
         }
 
-        val mw = mediaList.getMedia(index) ?: return
+        val mw = mediaList.getMedia(currentIndex) ?: return
         val mediaFromMl = medialibrary.getMedia(mw.uri)
         if (mediaFromMl != null && mw.discoursePlaybackIds() == null)
             mw.time = mediaFromMl.time
