@@ -267,10 +267,14 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
                 }
                 2 -> createTrackRow(parent)
                 6 -> layoutInflater.inflate(R.layout.home_listening_stats_card, parent, false)
-                else -> RecyclerView(parent.context).apply {
-                    layoutParams = RecyclerView.LayoutParams(-1, -2)
-                    layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
-                    itemAnimator = null
+                else -> layoutInflater.inflate(R.layout.home_horizontal_row, parent, false).apply {
+                    val list = findViewById<RecyclerView>(R.id.home_horizontal_list)
+                    list.layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
+                    list.itemAnimator = null
+                    list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                        override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) =
+                            updateHorizontalDots(list)
+                    })
                 }
             }
             return HomeHolder(card)
@@ -295,7 +299,7 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
                 return
             }
             if (row.kind == 3) {
-                val list = card as RecyclerView
+                val list = card.findViewById<RecyclerView>(R.id.home_horizontal_list)
                 holder.key?.let { horizontalStates[it] = list.layoutManager?.onSaveInstanceState() }
                 holder.key = row.key
                 val padding = if (row.children.firstOrNull()?.kind == 1) dp(10) else 0
@@ -304,8 +308,10 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
                 if ((list.adapter as? HomeAdapter)?.horizontalCardWidthDp != width) {
                     list.adapter = HomeAdapter(width)
                 }
+                bindHorizontalDots(card, list, row.children.size)
                 (list.adapter as HomeAdapter).submitList(row.children) {
                     list.layoutManager?.onRestoreInstanceState(horizontalStates[row.key])
+                    list.post { updateHorizontalDots(list) }
                 }
                 return
             }
@@ -351,8 +357,8 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
             }
         }
         override fun onViewRecycled(holder: HomeHolder) {
-            if (holder.itemView is RecyclerView) {
-                val list = holder.itemView as RecyclerView
+            val list = holder.itemView.findViewById<RecyclerView>(R.id.home_horizontal_list)
+            if (list != null) {
                 holder.key?.let { horizontalStates[it] = list.layoutManager?.onSaveInstanceState() }
                 list.adapter = null
                 holder.key = null
@@ -362,6 +368,82 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
     private class HomeHolder(view: View) : RecyclerView.ViewHolder(view) { var key: String? = null }
     private fun dp(value: Int) = dp(value.toFloat())
     private fun dp(value: Float) = (value * resources.displayMetrics.density).toInt()
+
+    private fun bindHorizontalDots(container: View, list: RecyclerView, count: Int) {
+        val dots = container.findViewById<LinearLayout>(R.id.home_horizontal_dots) ?: return
+        dots.isVisible = count > 1
+        if (count <= 1) {
+            dots.removeAllViews()
+            dots.tag = null
+            return
+        }
+        if (dots.childCount != count) {
+            dots.removeAllViews()
+            dots.tag = null
+            val margin = dp(3)
+            for (index in 0 until count) {
+                val dot = View(dots.context).apply {
+                    setBackgroundResource(R.drawable.home_slider_dot_inactive)
+                    alpha = 0.35f
+                    layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply {
+                        marginStart = margin
+                        marginEnd = margin
+                    }
+                    setOnClickListener { list.smoothScrollToPosition(index) }
+                }
+                dots.addView(dot)
+            }
+        }
+        updateHorizontalDots(list)
+    }
+
+    private fun updateHorizontalDots(list: RecyclerView) {
+        val dots = (list.parent as? View)?.findViewById<LinearLayout>(R.id.home_horizontal_dots) ?: return
+        val count = list.adapter?.itemCount ?: 0
+        dots.isVisible = count > 1
+        if (count <= 1 || dots.childCount != count) return
+        val active = activeHorizontalIndex(list, count)
+        if (dots.tag == active) return
+        dots.tag = active
+        val activeWidth = dp(16)
+        val inactiveWidth = dp(6)
+        val height = dp(6)
+        val margin = dp(3)
+        for (i in 0 until count) {
+            val dot = dots.getChildAt(i)
+            val isActive = i == active
+            dot.setBackgroundResource(if (isActive) R.drawable.home_slider_dot_active else R.drawable.home_slider_dot_inactive)
+            dot.alpha = if (isActive) 1f else 0.35f
+            val params = dot.layoutParams as LinearLayout.LayoutParams
+            val targetWidth = if (isActive) activeWidth else inactiveWidth
+            if (params.width != targetWidth || params.height != height) {
+                params.width = targetWidth
+                params.height = height
+                params.marginStart = margin
+                params.marginEnd = margin
+                dot.layoutParams = params
+            }
+        }
+    }
+
+    private fun activeHorizontalIndex(list: RecyclerView, count: Int): Int {
+        if (!list.canScrollHorizontally(1) && list.canScrollHorizontally(-1)) return count - 1
+        val viewportStart = list.paddingLeft
+        val viewportEnd = list.width - list.paddingRight
+        var bestPosition = 0
+        var bestOverlap = -1
+        for (i in 0 until list.childCount) {
+            val child = list.getChildAt(i)
+            val position = list.getChildAdapterPosition(child)
+            if (position == RecyclerView.NO_POSITION) continue
+            val overlap = (minOf(child.right, viewportEnd) - maxOf(child.left, viewportStart)).coerceAtLeast(0)
+            if (overlap > bestOverlap) {
+                bestOverlap = overlap
+                bestPosition = position
+            }
+        }
+        return bestPosition.coerceIn(0, count - 1)
+    }
 
     private fun statsWeekDuration(ms: Long): String {
         val minutes = ms / 60_000
