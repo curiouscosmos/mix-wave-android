@@ -1,13 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="stats_week_comparison">%1$s from last week</string>
+    <string name="stats_month_comparison">%1$s from last month</string>
     <string name="stats_day_comparison">%1$s vs. yesterday</string>
-    <string name="stats_comparison_unavailable">No listening in the previous period</string>
-    <string name="stats_highlights">Your Highlights (Today)</string>
+    <string name="stats_comparison_unavailable">No previous data</string>
+    <string name="stats_highlights">Personal Records</string>
     <string name="stats_top_content">Top Content</string>
     <string name="stats_repeat_listening">Repeat listening · all time</string>
-    <string name="stats_current_streak">Current streak</string>
-    <string name="stats_next_milestone">Next milestone</string>
+    <string name="stats_current_streak">Current</string>
+    <string name="stats_best_streak">Best</string>
+    <string name="stats_next_milestone">Next goal</string>
+    <string name="stats_streak_safe">You\'ve listened today — streak active!</string>
+    <string name="stats_streak_reminder">Listen today to keep your %1$s streak going.</string>
+    <string name="stats_streak_start">Play any discourse today to start a new streak.</string>
+    <string name="stats_daily_avg_inline">%1$s/day avg</string>
+    <string name="stats_hero_summary">%1$s · %2$s/day avg</string>
+    <string name="stats_today_vs_avg">Today · %1$s of daily avg</string>
+    <string name="stats_tab_week">This week</string>
+    <string name="stats_tab_heatmap">14 weeks</string>
+    <string name="stats_bookmarks">Bookmarks</string>
+    <plurals name="stats_active_days">
+        <item quantity="one">%d active day</item>
+        <item quantity="other">%d active days</item>
+    </plurals>
     <string name="stats_calendar">Listening calendar</string>
     <string name="stats_activity_heading">Listening Activity</string>
     <string name="stats_tracks_lifetime">Tracks · all time</string>

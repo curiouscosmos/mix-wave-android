@@ -1,5 +1,6 @@
 package org.videolan.vlc.gui.audio
 
+import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.widget.LinearLayout
@@ -26,9 +27,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.videolan.vlc.R
+import org.videolan.vlc.bookmarks.BookmarkStore
 import org.videolan.vlc.discourse.DiscourseDownloadStore
 import org.videolan.vlc.discourse.DiscourseFavouritesStore
 import org.videolan.vlc.discourse.DiscourseRepository
+import org.videolan.vlc.gui.SecondaryActivity
 import org.videolan.vlc.media.ListeningStatsStore
 import org.videolan.vlc.mediadb.models.ClipTrackCount
 
@@ -54,7 +57,19 @@ class ListeningStatsActivity : AppCompatActivity() {
             setNavigationOnClickListener { finish() }
         }
         val content = findViewById<LinearLayout>(R.id.listening_stats_sections)
-        dashboard = ListeningStatsDashboard(content, ::duration, ::chartDuration)
+        dashboard = ListeningStatsDashboard(
+            content,
+            ::duration,
+            ::chartDuration,
+            onOpenBookmarks = {
+                startActivity(Intent(this, SecondaryActivity::class.java)
+                    .putExtra(SecondaryActivity.KEY_FRAGMENT, SecondaryActivity.BOOKMARKS))
+            },
+            onOpenClips = {
+                startActivity(Intent(this, SecondaryActivity::class.java)
+                    .putExtra(SecondaryActivity.KEY_FRAGMENT, SecondaryActivity.CLIP_HISTORY))
+            }
+        )
         findViewById<MaterialToolbar>(R.id.listening_stats_toolbar).menu.add(R.string.stats_calendar).apply {
             setIcon(R.drawable.ic_discourse_calendar)
             icon?.setTint(getColor(R.color.stats_text))
@@ -82,8 +97,12 @@ class ListeningStatsActivity : AppCompatActivity() {
                                 val date = LocalDate.ofEpochDay(it.day).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))
                                 getString(R.string.listening_stats_value_detail, date, duration(it.durationMs))
                             } ?: getString(R.string.listening_stats_empty)
-                            dashboard.bindTime(trend, busiest,
-                                resources.getQuantityString(R.plurals.stats_streak_days, trend.streak, trend.streak))
+                            dashboard.bindTime(
+                                trend,
+                                busiest,
+                                resources.getQuantityString(R.plurals.stats_streak_days, trend.streak, trend.streak),
+                                resources.getQuantityString(R.plurals.stats_streak_days, trend.bestStreak, trend.bestStreak)
+                            )
                         }
                 }
                 launch {
@@ -112,6 +131,12 @@ class ListeningStatsActivity : AppCompatActivity() {
                     downloadStore.summaryChanges().map { downloadStore.totalDownloadedCount() }
                         .distinctUntilChanged().catch { dashboard.bindDownloads(errorMessage(it)) }
                         .collect { dashboard.bindDownloads(numbers.format(it)) }
+                }
+                launch {
+                    BookmarkStore.shared(this@ListeningStatsActivity).state
+                        .map { tracks -> tracks.sumOf { it.stamps.size } }
+                        .distinctUntilChanged()
+                        .collect { dashboard.bindBookmarks(numbers.format(it)) }
                 }
             }
         }
