@@ -30,22 +30,22 @@
     <item
             android:id="@+id/nav_audio"
             android:title="@string/home"
-            android:icon="@drawable/ic_auto_home" />
+            android:icon="@drawable/ic_nav_home" />
     <item
             android:id="@+id/nav_discourses"
             android:title="@string/discourses"
-            android:icon="@drawable/ic_auto_my_library" />
+            android:icon="@drawable/ic_nav_discourses" />
     <item
             android:id="@+id/nav_categories"
             android:title="@string/categories"
-            android:icon="@drawable/ic_discourse_tracks" />
+            android:icon="@drawable/ic_nav_categories" />
     <item
             android:id="@+id/nav_playlists"
             android:title="@string/playlists"
-            android:icon="@drawable/ic_playlist" />
+            android:icon="@drawable/ic_nav_playlists" />
     <item
             android:id="@+id/nav_audio_mixer"
             android:title="@string/audio_mixer"
-            android:icon="@drawable/ic_playasaudio_on" />
+            android:icon="@drawable/ic_nav_audio_mixer" />
 
 </menu>
