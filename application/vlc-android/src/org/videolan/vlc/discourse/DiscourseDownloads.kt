@@ -67,6 +67,9 @@ class DiscourseDownloadStore(context: Context) {
     @Volatile private var summaries = emptyMap<String, Summary>()
 
     /** Cheap values for row binding. Call [refresh] first; missing entries report as not downloaded. */
+    fun isCached(audio: DiscourseAudio): Boolean =
+        synchronized(cache) { audio.id in cache }
+
     fun cachedState(audio: DiscourseAudio): DiscourseDownloadState =
         synchronized(cache) { cache[audio.id]?.state } ?: DiscourseDownloadState.MISSING
 

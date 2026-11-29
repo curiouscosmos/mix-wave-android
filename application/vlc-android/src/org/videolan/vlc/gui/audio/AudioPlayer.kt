@@ -173,6 +173,8 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
     internal fun refreshCaptionRange() { captions?.render() }
     internal fun slideCaptions(offset: Float) { captionSlideOffset = offset; captions?.onSlide(offset) }
     private val trackDownloads by lazy { DiscourseDownloadStore(requireContext()) }
+    private var trackDownloadRefreshJob: Job? = null
+    private var trackDownloadRefreshId: String? = null
     private val bookmarkStore by lazy { BookmarkStore.shared(requireContext()) }
     private val discourseRepository by lazy { org.videolan.vlc.discourse.DiscourseRepository(requireContext()) }
     private var bookmarkCooldownUntil = 0L
@@ -292,18 +294,17 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
                         UiTools.snacker(requireActivity(), message)
                     }
                 }
-                while (true) {
-                    val current = playlistModel.currentMediaWrapper?.discourseAudioSnapshot()
-                    if (current != null && (trackDownloads.hasActiveDownloads() ||
-                            trackDownloads.cachedState(current) == org.videolan.vlc.discourse.DiscourseDownloadState.DOWNLOADING)) {
-                        if (trackDownloads.refresh(listOf(current)).isNotEmpty()) {
-                            updateTrackDownload()
-                            clipEditor?.update()
-                            captions?.update()
+                launch {
+                    trackDownloads.summaryChanges().collect { changed ->
+                        val current = playlistModel.currentMediaWrapper?.discourseAudioSnapshot() ?: return@collect
+                        val discourseChanged = current.discourseId in changed
+                        if (!trackDownloads.isCached(current) || discourseChanged ||
+                            trackDownloads.cachedState(current) == DiscourseDownloadState.DOWNLOADING) {
+                            refreshTrackDownload(current, force = discourseChanged)
                         }
                     }
-                    delay(1_000)
                 }
+                playlistModel.currentMediaWrapper?.discourseAudioSnapshot()?.let { refreshTrackDownload(it) }
             }
         }
         val likesRepository = discourseRepository
@@ -813,12 +814,32 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
     }
 
     private var wasPlaying = true
+    private fun refreshTrackDownload(audio: org.videolan.vlc.discourse.DiscourseAudio, force: Boolean = false) {
+        if (view == null) return
+        if (!force && trackDownloads.isCached(audio) && trackDownloads.cachedState(audio) != DiscourseDownloadState.DOWNLOADING) return
+        if (!force && trackDownloadRefreshJob?.isActive == true && trackDownloadRefreshId == audio.id) return
+        trackDownloadRefreshId = audio.id
+        trackDownloadRefreshJob?.cancel()
+        trackDownloadRefreshJob = viewLifecycleOwner.lifecycleScope.launch {
+            val previous = trackDownloads.cachedProgress(audio)
+            if (force) trackDownloads.invalidate(audio.id)
+            trackDownloads.refresh(listOf(audio))
+            if (playlistModel.currentMediaWrapper?.discourseAudioSnapshot()?.id != audio.id) return@launch
+            if (trackDownloads.cachedProgress(audio) != previous) {
+                updateTrackDownload()
+                clipEditor?.update()
+                captions?.update()
+            }
+        }
+    }
+
     private fun updateTrackDownload() {
         if (view == null) return
         val button = binding.root.findViewById<View>(R.id.player_download)
         val icon = button.findViewById<android.widget.ImageView>(R.id.player_download_icon)
         val spinner = button.findViewById<android.widget.ProgressBar>(R.id.player_download_spinner)
         val audio = playlistModel.currentMediaWrapper?.discourseAudioSnapshot()
+        if (audio != null && !trackDownloads.isCached(audio)) refreshTrackDownload(audio)
         val progress = audio?.let(trackDownloads::cachedProgress)
         val downloading = progress?.state == DiscourseDownloadState.DOWNLOADING
         button.isEnabled = audio != null
