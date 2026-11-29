@@ -16,21 +16,40 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintBottom_toBottomOf="parent" />
 
-    <TextView
+    <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="20dp"
         android:layout_marginEnd="8dp"
-        android:fontFamily="sans-serif"
-        android:shadowColor="#CC000000"
-        android:shadowRadius="4"
-        android:text="@string/home_hero_title"
-        android:textColor="#FFFFFF"
-        android:textSize="40sp"
+        android:orientation="vertical"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toStartOf="@id/home_hero_midpoint"
         app:layout_constraintTop_toTopOf="@id/home_hero_image"
-        app:layout_constraintBottom_toBottomOf="@id/home_hero_image" />
+        app:layout_constraintBottom_toBottomOf="@id/home_hero_image">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif"
+            android:shadowColor="@color/home_hero_shadow_color"
+            android:shadowRadius="4"
+            android:text="Rajneesh"
+            android:textColor="@color/home_hero_title_color"
+            android:textSize="40sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.28"
+            android:shadowColor="@color/home_hero_shadow_color"
+            android:shadowRadius="4"
+            android:text="DISCOURSES"
+            android:textColor="@color/home_hero_subtitle_color"
+            android:textSize="15sp" />
+    </LinearLayout>
 
     <androidx.constraintlayout.widget.Guideline
         android:id="@+id/home_hero_midpoint"
