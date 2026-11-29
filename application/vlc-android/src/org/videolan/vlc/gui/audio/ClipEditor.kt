@@ -72,19 +72,26 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
     init {
         binding.playerClip.setBackgroundResource(R.drawable.clip_action_background)
         binding.playerClip.setOnClickListener {
-            if (range == null) {
-                startActive = true
-                player.openCaptionsForClip()
-            }
-            player.playlistModel.service?.pause()
             pendingPosition = null
             pendingRange = null
-            val progress = player.playlistModel.progress.value ?: return@setOnClickListener
-            if (range == null && duration >= 1_000) {
-                val audio = player.playlistModel.currentMediaWrapper?.discourseAudioSnapshot() ?: return@setOnClickListener
-                if (downloads.verifiedFile(audio) != null) range = ClipRange.initial(progress.time, duration)
-                else requestDownload(progress.time)
-            } else range = null
+            if (range != null) {
+                range = null
+                finishEditing()
+                render()
+                return@setOnClickListener
+            }
+            val audio = player.playlistModel.currentMediaWrapper?.discourseAudioSnapshot() ?: return@setOnClickListener
+            val position = player.playlistModel.progress.value?.time
+                ?: binding.timeline.progress.toLong().coerceAtLeast(0L)
+            if (downloads.verifiedFile(audio) == null) {
+                requestDownload(position)
+                return@setOnClickListener
+            }
+            if (duration < 1_000) return@setOnClickListener
+            startActive = true
+            player.openCaptionsForClip()
+            player.playlistModel.service?.pause()
+            range = ClipRange.initial(position, duration)
             finishEditing()
             render()
         }
@@ -146,6 +153,7 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
         pendingPosition = position
         awaitingDownload = true
         downloadPrompt = AlertDialog.Builder(player.requireContext())
+            .setTitle(R.string.clip_label)
             .setMessage(R.string.clip_requires_offline)
             .setNegativeButton(R.string.cancel) { _, _ -> pendingPosition = null; pendingRange = null; awaitingDownload = false }
             .setOnCancelListener { pendingPosition = null; pendingRange = null; awaitingDownload = false }
@@ -259,7 +267,7 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
             }
         }
         if (range?.isValid(duration) == false) range = null
-        binding.playerClip.isEnabled = audio != null && duration >= 1_000
+        binding.playerClip.isEnabled = audio != null
         binding.playerClip.alpha = if (binding.playerClip.isEnabled) 1f else 0.4f
         render()
         val activity = player.activity as? DiscourseDetailActivity

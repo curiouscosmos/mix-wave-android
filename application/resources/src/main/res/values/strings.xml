@@ -3,7 +3,7 @@
         tools:ignore="MissingTranslation">
 
     <!-- Main Rajneesh Discourse Interface -->
-    <string name="clip_requires_offline">The track must be available offline for clipping.</string>
+    <string name="clip_requires_offline">You must download this track to create clips.</string>
     <string name="ok">OK</string>
     <string name="cancel">Cancel</string>
     <string name="app_name" translatable="false">Rajneesh Discourse</string>
@@ -15,9 +15,11 @@
     <string name="audio_mixer_turn_off">Mixer Off</string>
     <string name="audio_mixer_loop">Loop</string>
     <string name="audio_mixer_clear">Clear Mixer</string>
-    <string name="audio_mixer_empty">Add tracks from any file menu to build your mixer.</string>
+    <string name="audio_mixer_empty">Add any track to Audio Mixer from local tracks tab in Discourses.</string>
+    <string name="audio_mixer_go_local_tracks">Go to Local Tracks</string>
     <string name="local_audio_empty">No audio files found.\nAudio files on your device will appear here.</string>
     <string name="allow_audio_access">Allow audio access</string>
+    <string name="permission_audio_explanation">Allow audio access to auto-discover your media and to add any track to background audio mixer.</string>
     <string name="audio_mixer_selected_track">Selected: %1$s</string>
     <string name="audio_mixer_added">Added to Audio Mixer</string>
     <string name="audio_mixer_removed">Removed from Audio Mixer</string>
