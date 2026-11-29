@@ -53,7 +53,9 @@ interface DiscourseApi {
     ): PageResponse<Discourse>
 
     @GET("discourse-categories")
-    suspend fun discourseCategories(): DiscourseCategoriesResponse
+    suspend fun discourseCategories(
+        @Header("Cache-Control") cacheControl: String? = null
+    ): DiscourseCategoriesResponse
 
     @GET("discourses/category/{category_id}")
     suspend fun discoursesByCategory(

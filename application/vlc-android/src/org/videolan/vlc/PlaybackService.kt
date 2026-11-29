@@ -492,6 +492,10 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
             MediaPlayer.Event.Stopped -> {
                 cancelPlaybackHistoryTimer(reset = true)
                 pauseListening()
+                if (!isPlaying) {
+                    if (::wakeLock.isInitialized && wakeLock.isHeld) wakeLock.release()
+                    pauseAudioMixer()
+                }
                 // Input stops also occur between tracks; onPlaybackStopped handles queue stops.
             }
         }
@@ -1054,6 +1058,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         unregisterReceiver(receiver)
         unregisterReceiver(downloadReceiver)
         playlistManager.onServiceDestroyed()
+        if (::wakeLock.isInitialized && wakeLock.isHeld) wakeLock.release()
     }
 
     private fun canRecordListening() =
@@ -1069,7 +1074,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         listeningStats.start(track, android.os.SystemClock.elapsedRealtime())
         listeningJob = lifecycleScope.launch {
             while (true) {
-                delay(15_000)
+                delay(60_000)
                 if (!canRecordListening()) {
                     listeningStats.discard()
                     break
@@ -2054,9 +2059,9 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         settings.getString(KEY_AUDIO_MIXER_SELECTED, null)?.let { location ->
             val uri = Uri.parse(location)
             mixerMedia = medialibrary.getMedia(uri) ?: MLServiceLocator.getAbstractMediaWrapper(uri)
-            mixerMedia?.let { loadAudioMixerMedia(it) }
         }
         mixerEnabled = mixerEnabled && mixerMedia != null
+        if (mixerEnabled) mixerMedia?.let { loadAudioMixerMedia(it) }
     }
 
     /** Selects a second local track which follows the main player's play/pause state. */
@@ -2105,7 +2110,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
                         mixerEnabled = false
                         mixerPlayRequested = false
                         settings.edit { putBoolean(KEY_AUDIO_MIXER_ENABLED, false) }
-                        stopAudioMixer()
+                        releaseAudioMixerPlayer()
                     }
                 }
             }
@@ -2190,7 +2195,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
             fadeAudioMixer(player, mixerVolume, 0)
             mixerStopJob = lifecycleScope.launch {
                 delay(220L)
-                if (!mixerEnabled) player.stop()
+                if (!mixerEnabled) releaseAudioMixerPlayer()
             }
         }
     }
@@ -2200,25 +2205,31 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         mixerLoop = loop
         settings.edit { putBoolean(KEY_AUDIO_MIXER_LOOP, mixerLoop) }
         mixerMedia?.let {
-            if (mixerEnabled && isPlaying && canPlayAudioMixer()) restartAudioMixer(it) else loadAudioMixerMedia(it)
+            if (mixerEnabled && isPlaying && canPlayAudioMixer()) restartAudioMixer(it)
+            else if (mixerPlayer != null) loadAudioMixerMedia(it)
         }
     }
 
-    private fun releaseAudioMixer() {
+    private fun releaseAudioMixerPlayer() {
         mixerStartJob?.cancel()
         mixerFadeJob?.cancel()
         mixerStopJob?.cancel()
         mixerPlayer?.setEventListener(null)
+        mixerPlayer?.stop()
         mixerPlayer?.release()
         mixerPlayer = null
+        mixerPlayRequested = false
+    }
+
+    private fun releaseAudioMixer() {
+        releaseAudioMixerPlayer()
         mixerMedia = null
         mixerEnabled = false
-        mixerPlayRequested = false
     }
 
     fun clearAudioMixer(mediaWrapper: MediaWrapper? = null) {
         if (mediaWrapper != null && mixerMedia?.uri != mediaWrapper.uri) return
-        stopAudioMixer()
+        releaseAudioMixerPlayer()
         mixerMedia = null
         mixerEnabled = false
         settings.edit {
@@ -2396,15 +2407,19 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         stopSleepTimerJob()
         sleepTimerJob = launch {
             while (isActive) {
-                playerSleepTime.value?.let {
-                    val timerExpired = System.currentTimeMillis() > it.timeInMillis
-                    val shouldStop = if (waitForMediaEnd) timerExpired && mediaEndReached else timerExpired
-                    if (shouldStop) {
-                        withContext(Dispatchers.Main) { if (isPlaying) stop() else setSleepTimer(null) }
-                    }
+                val target = playerSleepTime.value ?: break
+                val remaining = target.timeInMillis - System.currentTimeMillis()
+                if (remaining > 0L) {
+                    delay(remaining)
+                    continue
+                }
+                val shouldStop = if (waitForMediaEnd) mediaEndReached else true
+                if (shouldStop) {
+                    withContext(Dispatchers.Main) { if (isPlaying) stop() else setSleepTimer(null) }
+                    break
                 }
                 if (mediaEndReached) mediaEndReached = false
-                delay(1000)
+                delay(1_000L)
             }
         }
     }

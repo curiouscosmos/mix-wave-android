@@ -58,7 +58,7 @@ class ClipHistoryFragment : BaseFragment() {
         list = view.findViewById(R.id.clip_history_list)
         empty = view.findViewById(R.id.clip_history_empty)
         loading = view.findViewById(R.id.clip_history_loading)
-        val trackAdapter = ClipHistoryTrackAdapter(::play)
+        val trackAdapter = ClipHistoryTrackAdapter(viewLifecycleOwner.lifecycleScope, ::play)
         adapter = trackAdapter
         list.layoutManager = LinearLayoutManager(requireContext())
         list.adapter = trackAdapter

@@ -47,13 +47,25 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
         override fun run() {
             val selected = range
             val service = player.playlistModel.service
-            if (selected != null && service != null &&
+            val active = selected != null && service != null && service.isPlaying &&
+                player.isAdded &&
+                player.viewLifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) &&
                 player.playlistModel.currentMediaWrapper?.discourseAudioSnapshot()?.id == audioId &&
-                !service.mediaplayer.isReleased) {
+                !service.mediaplayer.isReleased
+            if (active) {
                 // UI progress is throttled to one second; use the native clock for the bracket.
-                pauseClipPreviewAtEnd(service, selected, service.mediaplayer.time)
+                pauseClipPreviewAtEnd(service!!, selected!!, service.mediaplayer.time)
+                if (service.isPlaying && range != null) previewHandler.postDelayed(this, 50)
             }
-            previewHandler.postDelayed(this, 50)
+        }
+    }
+
+    private fun syncPreviewPolling() {
+        previewHandler.removeCallbacks(previewCheck)
+        val service = player.playlistModel.service
+        if (range != null && service != null && service.isPlaying && player.isAdded &&
+            player.viewLifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            previewHandler.post(previewCheck)
         }
     }
 
@@ -127,7 +139,6 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
                 ClipDownloadDialog.newInstance(audio, selected, options).show(player.parentFragmentManager, "clip_download")
         }
         update()
-        previewHandler.post(previewCheck)
     }
 
     private fun requestDownload(position: Long) {
@@ -184,6 +195,7 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
             }
         }
         render()
+        syncPreviewPolling()
         return true
     }
 
@@ -203,6 +215,11 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
         val audio = media?.discourseAudioSnapshot()
         val length = player.playlistModel.progress.value?.length?.takeIf { it > 0 }
             ?: media?.length?.takeIf { it > 0 } ?: audio?.durationSeconds?.times(1_000)?.toLong() ?: 0
+        if (audioId == audio?.id && duration == length && pendingPosition == null &&
+            pendingRange == null && pendingHistoryRestore == null) {
+            syncPreviewPolling()
+            return
+        }
         if (audioId != audio?.id) {
             startActive = true
             range = null

@@ -16,6 +16,8 @@ import org.videolan.vlc.bookmarks.BookmarkStamp
 
 /** Renders tappable timestamp + bookmark markers above the audio seekbar. */
 object BookmarkTimelineRenderer {
+    private val EMPTY_TAG = Any()
+
     private data class RenderKey(
         val durationMs: Long,
         val positions: List<Long>,
@@ -34,7 +36,7 @@ object BookmarkTimelineRenderer {
     ) {
         if (durationMs <= 0L || stamps.isEmpty()) {
             if (container.childCount > 0) container.removeAllViews()
-            container.tag = null
+            container.tag = if (durationMs > 0L) EMPTY_TAG else null
             container.visibility = View.GONE
             return
         }

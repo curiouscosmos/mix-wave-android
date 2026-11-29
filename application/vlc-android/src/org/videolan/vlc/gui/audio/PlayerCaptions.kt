@@ -85,9 +85,9 @@ internal class PlayerCaptions(
         scope.launch {
             player.viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (isActive) {
-                    render()
-                    if (panel.isVisible) highlight()
-                    delay(if (panel.isVisible) 50 else 250)
+                    val active = panel.isVisible && cues.isNotEmpty() && player.playlistModel.service?.isPlaying == true
+                    if (active) highlight()
+                    delay(if (active) 150 else 1_000)
                 }
             }
         }

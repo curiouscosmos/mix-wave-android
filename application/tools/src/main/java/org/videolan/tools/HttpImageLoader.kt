@@ -83,9 +83,14 @@ object HttpImageLoader {
         }
     }
 
+    private val diskWritesSinceTrim = java.util.concurrent.atomic.AtomicInteger(0)
+
     private fun fetchAndCache(imageUrl: String, destination: File): Bitmap? {
         val temporary = File(destination.parentFile, "${destination.name}.tmp")
-        val connection = URL(imageUrl).openConnection() as HttpURLConnection
+        val connection = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 15_000
+        }
         return try {
             connection.inputStream.use { input ->
                 FileOutputStream(temporary).use { output -> input.copyTo(output) }
@@ -96,7 +101,10 @@ object HttpImageLoader {
                     temporary.copyTo(destination, overwrite = true)
                     temporary.delete()
                 }
-                trimDiskCache()
+                if (diskWritesSinceTrim.incrementAndGet() >= 16) {
+                    diskWritesSinceTrim.set(0)
+                    trimDiskCache()
+                }
             } else {
                 temporary.delete()
             }

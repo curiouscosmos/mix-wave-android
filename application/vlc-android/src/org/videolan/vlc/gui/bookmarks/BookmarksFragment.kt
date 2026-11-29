@@ -48,7 +48,7 @@ class BookmarksFragment : BaseFragment() {
         list = view.findViewById(R.id.bookmarks_list)
         empty = view.findViewById(R.id.bookmarks_empty)
         loading = view.findViewById(R.id.bookmarks_loading)
-        val trackAdapter = BookmarkTrackAdapter(::play, ::confirmDelete)
+        val trackAdapter = BookmarkTrackAdapter(viewLifecycleOwner.lifecycleScope, ::play, ::confirmDelete)
         adapter = trackAdapter
         list.layoutManager = LinearLayoutManager(requireContext())
         list.adapter = trackAdapter

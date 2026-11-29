@@ -174,6 +174,7 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
     internal fun slideCaptions(offset: Float) { captionSlideOffset = offset; captions?.onSlide(offset) }
     private val trackDownloads by lazy { DiscourseDownloadStore(requireContext()) }
     private val bookmarkStore by lazy { BookmarkStore.shared(requireContext()) }
+    private val discourseRepository by lazy { org.videolan.vlc.discourse.DiscourseRepository(requireContext()) }
     private var bookmarkCooldownUntil = 0L
     private var bookmarkCooldownJob: Job? = null
     private var bookmarkTrackKey: String? = null
@@ -305,7 +306,7 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
                 }
             }
         }
-        val likesRepository = org.videolan.vlc.discourse.DiscourseRepository(requireContext())
+        val likesRepository = discourseRepository
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
@@ -844,7 +845,7 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
         updateTrackDownload()
         val media = playlistModel.currentMediaWrapper ?: return
         val ids = media.discoursePlaybackIds()
-        val repository = org.videolan.vlc.discourse.DiscourseRepository(ctx)
+        val repository = discourseRepository
         val target = ids?.let { org.videolan.vlc.discourse.DiscourseLikesStore.Target(it.audioId, true) }
         val liked = if (ids == null) media.isFavorite else ids.audioId in repository.likedAudios
         binding.playerLike?.isEnabled = target !in repository.likes.value.pending

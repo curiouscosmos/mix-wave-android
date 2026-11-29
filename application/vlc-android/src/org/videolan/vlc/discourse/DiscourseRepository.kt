@@ -25,13 +25,15 @@ class DiscourseRepository(
 
     suspend fun refreshLikes() {
         try {
-            likesStore.refresh { api.likes(userId) }
+            val refreshed = likesStore.refresh { api.likes(userId) }
             // Do not let an older GET overwrite a like that is still being acknowledged.
-            if (likesStore.state.value.pending.isEmpty()) {
-                favouritesStore.reconcile(
-                    likedDiscourses, likedAudios,
-                    recentlyPlayedDiscourses, recentlyPlayedAudios
-                )
+            if (refreshed && likesStore.state.value.pending.isEmpty()) {
+                withContext(Dispatchers.IO) {
+                    favouritesStore.reconcile(
+                        likedDiscourses, likedAudios,
+                        recentlyPlayedDiscourses, recentlyPlayedAudios
+                    )
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -40,22 +42,10 @@ class DiscourseRepository(
         }
     }
     private val statsStore = DiscourseStatsStore(appContext)
-    private val recentlyPlayedAdapter = Moshi.Builder()
-        .add(KotlinJsonAdapterFactory())
-        .build()
-        .adapter<List<Discourse>>(Types.newParameterizedType(List::class.java, Discourse::class.java))
-    private val statsDiscoursesAdapter = Moshi.Builder()
-        .add(KotlinJsonAdapterFactory())
-        .build()
-        .adapter<List<Discourse>>(Types.newParameterizedType(List::class.java, Discourse::class.java))
-    private val statsAudiosAdapter = Moshi.Builder()
-        .add(KotlinJsonAdapterFactory())
-        .build()
-        .adapter<List<DiscourseAudio>>(Types.newParameterizedType(List::class.java, DiscourseAudio::class.java))
-    private val recentlyPlayedAudiosAdapter = Moshi.Builder()
-        .add(KotlinJsonAdapterFactory())
-        .build()
-        .adapter<List<DiscourseAudio>>(Types.newParameterizedType(List::class.java, DiscourseAudio::class.java))
+    private val recentlyPlayedAdapter get() = sharedDiscourseListAdapter
+    private val statsDiscoursesAdapter get() = sharedDiscourseListAdapter
+    private val statsAudiosAdapter get() = sharedAudioListAdapter
+    private val recentlyPlayedAudiosAdapter get() = sharedAudioListAdapter
 
     suspend fun apiIndex() = safely<ApiIndex?>(null) { api.index() }
 
@@ -71,7 +61,9 @@ class DiscourseRepository(
             sort.cleanQuery(), cacheControl(forceRefresh))
     }
 
-    suspend fun getDiscourseCategories() = fetch { api.discourseCategories() }
+    suspend fun getDiscourseCategories(forceRefresh: Boolean = false) = fetch {
+        api.discourseCategories(cacheControl(forceRefresh))
+    }
 
     suspend fun getDiscoursesByCategory(categoryId: String, page: Int, forceRefresh: Boolean = false) =
         fetch { api.discoursesByCategory(categoryId, page, cacheControl(forceRefresh)) }
@@ -322,6 +314,15 @@ class DiscourseRepository(
     private fun String?.cleanQuery() = this?.trim()?.takeIf(String::isNotEmpty)
 
     private companion object {
+        private val sharedMoshi by lazy {
+            Moshi.Builder().add(KotlinJsonAdapterFactory()).build()
+        }
+        private val sharedDiscourseListAdapter by lazy {
+            sharedMoshi.adapter<List<Discourse>>(Types.newParameterizedType(List::class.java, Discourse::class.java))
+        }
+        private val sharedAudioListAdapter by lazy {
+            sharedMoshi.adapter<List<DiscourseAudio>>(Types.newParameterizedType(List::class.java, DiscourseAudio::class.java))
+        }
         const val KEY_RECENTLY_PLAYED_DISCOURSES = "osho_api_recently_played_discourses"
         const val KEY_RECENTLY_PLAYED_AUDIOS = "osho_api_recently_played_audios"
         const val KEY_CATALOGUE_LANGUAGE = "osho_api_catalogue_language"

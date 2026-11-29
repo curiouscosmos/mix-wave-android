@@ -1,9 +1,6 @@
 package org.videolan.vlc.gui.cliphistory
 
-import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Color
-import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -15,10 +12,11 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.videolan.tools.AppScope
 import org.videolan.tools.HttpImageLoader
 import org.videolan.tools.dp
 import org.videolan.vlc.R
@@ -28,6 +26,7 @@ import org.videolan.vlc.gui.helpers.UiTools
 import org.videolan.vlc.mediadb.models.ClipHistory
 
 class ClipHistoryTrackAdapter(
+    private val scope: CoroutineScope,
     private val onPlay: (ClipHistoryTrack, ClipHistory) -> Unit
 ) : ListAdapter<ClipHistoryTrack, ClipHistoryTrackAdapter.ViewHolder>(Diff) {
 
@@ -36,40 +35,62 @@ class ClipHistoryTrackAdapter(
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) = holder.bind(getItem(position))
 
+    override fun onViewRecycled(holder: ViewHolder) {
+        holder.cancelArtwork()
+        super.onViewRecycled(holder)
+    }
+
     inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         private val artwork = view.findViewById<ImageView>(R.id.clip_history_track_artwork)
         private val title = view.findViewById<TextView>(R.id.clip_history_track_title)
         private val subtitle = view.findViewById<TextView>(R.id.clip_history_track_subtitle)
         private val clips = view.findViewById<ChipGroup>(R.id.clip_history_track_clips)
+        private val textColor = ContextCompat.getColor(view.context, R.color.discourse_catalogue_text)
+        private val chipBg = ColorStateList.valueOf(ContextCompat.getColor(view.context, R.color.discourse_card_badge_start))
+        private val chipBorder = ColorStateList.valueOf(ContextCompat.getColor(view.context, R.color.discourse_card_badge_border))
+        private val chipAccent = ColorStateList.valueOf(ContextCompat.getColor(view.context, R.color.track_card_accent))
+        private var artworkJob: Job? = null
+
+        fun cancelArtwork() {
+            artworkJob?.cancel()
+            artworkJob = null
+        }
 
         fun bind(track: ClipHistoryTrack) {
             title.text = track.title
             subtitle.text = track.subtitle.orEmpty()
             subtitle.visibility = if (track.subtitle.isNullOrBlank()) View.GONE else View.VISIBLE
             bindArtwork(track)
-            clips.removeAllViews()
-            track.clips.forEach { clips.addView(createClip(track, it)) }
+            while (clips.childCount > track.clips.size) {
+                clips.removeViewAt(clips.childCount - 1)
+            }
+            track.clips.forEachIndexed { index, clip ->
+                val chip = if (index < clips.childCount) {
+                    clips.getChildAt(index) as Chip
+                } else {
+                    createChip().also { clips.addView(it) }
+                }
+                bindChip(chip, track, clip)
+            }
         }
 
         private fun bindArtwork(track: ClipHistoryTrack) {
+            cancelArtwork()
             val context = artwork.context
             artwork.setImageDrawable(UiTools.getDefaultAudioDrawable(context))
             val value = track.artwork
             artwork.tag = value
             if (value.isNullOrBlank()) return
-            AppScope.launch {
+            artworkJob = scope.launch {
                 val bitmap = withContext(Dispatchers.IO) {
                     if (value.startsWith("http", true)) HttpImageLoader.downloadBitmap(value)
                     else AudioUtil.readCoverBitmap(value, 160)
                 }
-                withContext(Dispatchers.Main) {
-                    if (artwork.tag == value && bitmap != null) artwork.setImageBitmap(bitmap)
-                }
+                if (artwork.tag == value && bitmap != null) artwork.setImageBitmap(bitmap)
             }
         }
 
-        private fun createClip(track: ClipHistoryTrack, clip: ClipHistory): Chip = Chip(clips.context).apply {
-            text = context.getString(R.string.clip_range, clipTimestamp(clip.startMs), clipTimestamp(clip.endMs))
+        private fun createChip(): Chip = Chip(clips.context).apply {
             isCheckable = false
             isClickable = true
             setEnsureMinTouchTargetSize(false)
@@ -77,27 +98,19 @@ class ClipHistoryTrackAdapter(
             chipIcon = ContextCompat.getDrawable(context, R.drawable.ic_player_clip)
             isChipIconVisible = true
             chipIconSize = 15.dp.toFloat()
-            val textColor = ContextCompat.getColor(context, R.color.discourse_catalogue_text)
-            val backgroundColor = ContextCompat.getColor(context, R.color.discourse_card_badge_start)
-            val borderColor = ContextCompat.getColor(context, R.color.discourse_card_badge_border)
-            val accentColor = ContextCompat.getColor(context, R.color.track_card_accent)
             setTextColor(textColor)
-            chipBackgroundColor = ColorStateList.valueOf(backgroundColor)
-            chipStrokeColor = ColorStateList.valueOf(borderColor)
+            chipBackgroundColor = chipBg
+            chipStrokeColor = chipBorder
             chipStrokeWidth = 1.dp.toFloat()
-            chipIconTint = ColorStateList.valueOf(accentColor)
-            contentDescription = context.getString(
-                R.string.clip_history_play_description,
-                clipTimestamp(clip.startMs),
-                clipTimestamp(clip.endMs)
-            )
-            setOnClickListener { onPlay(track, clip) }
+            chipIconTint = chipAccent
         }
 
-        private fun themeColor(context: Context, attr: Int, fallback: Int): Int {
-            val value = TypedValue()
-            if (!context.theme.resolveAttribute(attr, value, true)) return fallback
-            return if (value.resourceId != 0) context.getColor(value.resourceId) else value.data
+        private fun bindChip(chip: Chip, track: ClipHistoryTrack, clip: ClipHistory) {
+            val start = clipTimestamp(clip.startMs)
+            val end = clipTimestamp(clip.endMs)
+            chip.text = chip.context.getString(R.string.clip_range, start, end)
+            chip.contentDescription = chip.context.getString(R.string.clip_history_play_description, start, end)
+            chip.setOnClickListener { onPlay(track, clip) }
         }
     }
 

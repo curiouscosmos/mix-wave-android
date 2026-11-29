@@ -19,6 +19,8 @@ import androidx.lifecycle.lifecycleScope
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.videolan.tools.HttpImageLoader
 import org.videolan.vlc.R
@@ -32,6 +34,8 @@ import org.videolan.vlc.gui.view.SwipeRefreshLayout
 class CategoriesFragment : Fragment(R.layout.categories_fragment) {
     private var allCategories: List<DiscourseCategory> = emptyList()
     private val parallaxImages = ArrayList<Pair<View, ImageView>>()
+    private val imageJobs = ArrayList<Job>()
+    private var filterJob: Job? = null
     private val entranceInterpolator = DecelerateInterpolator()
 
     override fun onStart() {
@@ -56,11 +60,15 @@ class CategoriesFragment : Fragment(R.layout.categories_fragment) {
             val viewportHeight = scroll.height
             if (viewportHeight <= 0) return
             val scrollY = scroll.scrollY
+            val viewportBottom = scrollY + viewportHeight
             val viewportCenter = scrollY + viewportHeight / 2f
             for ((card, image) in parallaxImages) {
-                val cardCenter = card.top + (card.parent as? View)?.let {
+                val cardTop = card.top + (card.parent as? View)?.let {
                     if (it !== list) it.top else 0
-                }.orZero() + card.height / 2f
+                }.orZero()
+                val cardBottom = cardTop + card.height
+                if (cardBottom < scrollY || cardTop > viewportBottom) continue
+                val cardCenter = cardTop + card.height / 2f
                 val normalized = ((cardCenter - viewportCenter) / viewportHeight).coerceIn(-1f, 1f)
                 image.translationY = -normalized * maxParallax
             }
@@ -71,6 +79,8 @@ class CategoriesFragment : Fragment(R.layout.categories_fragment) {
         })
 
         fun renderCategories(query: String, animate: Boolean) {
+            imageJobs.forEach { it.cancel() }
+            imageJobs.clear()
             list.removeAllViews()
             parallaxImages.clear()
             val trimmed = query.trim()
@@ -91,7 +101,7 @@ class CategoriesFragment : Fragment(R.layout.categories_fragment) {
                 card.findViewById<TextView>(R.id.category_label).text = category.label
                 card.findViewById<View?>(R.id.category_featured_badge)?.isVisible = showBadge
                 val image = card.findViewById<ImageView>(R.id.category_image)
-                scope.loadCategoryArtwork(image, category.thumbnailUrl)
+                scope.loadCategoryArtwork(image, category.thumbnailUrl)?.let { imageJobs.add(it) }
                 parallaxImages.add(card to image)
                 attachPressFeedback(card)
                 card.setOnClickListener {
@@ -166,7 +176,7 @@ class CategoriesFragment : Fragment(R.layout.categories_fragment) {
             if (!fromSwipe) progress.isVisible = allCategories.isEmpty()
             scope.launch {
                 val categories = try {
-                    repository.getDiscourseCategories().data
+                    repository.getDiscourseCategories(forceRefresh = fromSwipe).data
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
@@ -199,7 +209,13 @@ class CategoriesFragment : Fragment(R.layout.categories_fragment) {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
-                if (allCategories.isNotEmpty()) renderCategories(s?.toString().orEmpty(), animate = false)
+                if (allCategories.isEmpty()) return
+                filterJob?.cancel()
+                val text = s?.toString().orEmpty()
+                filterJob = scope.launch {
+                    delay(150L)
+                    renderCategories(text, animate = false)
+                }
             }
         })
 
@@ -208,6 +224,10 @@ class CategoriesFragment : Fragment(R.layout.categories_fragment) {
     }
 
     override fun onDestroyView() {
+        filterJob?.cancel()
+        filterJob = null
+        imageJobs.forEach { it.cancel() }
+        imageJobs.clear()
         parallaxImages.clear()
         super.onDestroyView()
     }
@@ -227,12 +247,12 @@ class CategoriesFragment : Fragment(R.layout.categories_fragment) {
     private fun Int?.orZero() = this ?: 0
 }
 
-internal fun CoroutineScope.loadCategoryArtwork(image: ImageView, thumbnail: String?) {
+internal fun CoroutineScope.loadCategoryArtwork(image: ImageView, thumbnail: String?): Job? {
     image.setImageDrawable(UiTools.getDefaultAudioDrawable(image.context))
     val url = resolveDiscourseUrl(thumbnail)
     image.tag = url
-    if (url == null) return
-    launch {
+    if (url == null) return null
+    return launch {
         val bitmap = HttpImageLoader.downloadBitmap(url)
         if (image.tag == url && bitmap != null) {
             image.alpha = 0f

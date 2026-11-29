@@ -81,8 +81,13 @@ class ListeningStatsActivity : AppCompatActivity() {
         val downloadStore = DiscourseDownloadStore(this)
         val dates = flow {
             while (true) {
-                emit(LocalDate.now())
-                delay(60_000)
+                val today = LocalDate.now()
+                emit(today)
+                val nextMidnight = today.plusDays(1)
+                    .atStartOfDay(java.time.ZoneId.systemDefault())
+                    .toInstant()
+                    .toEpochMilli()
+                delay((nextMidnight - System.currentTimeMillis()).coerceAtLeast(60_000L))
             }
         }.distinctUntilChanged()
 

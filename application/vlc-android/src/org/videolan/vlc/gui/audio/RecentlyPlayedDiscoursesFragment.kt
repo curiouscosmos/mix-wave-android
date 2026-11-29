@@ -219,6 +219,8 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
         rows.submitList(result)
     }
 
+    private val horizontalPool = RecyclerView.RecycledViewPool()
+
     private inner class HomeAdapter(val horizontalCardWidthDp: Int? = null) :
         ListAdapter<HomeRow, HomeHolder>(object : DiffUtil.ItemCallback<HomeRow>() {
             override fun areItemsTheSame(old: HomeRow, new: HomeRow) = old.key == new.key && old.kind == new.kind
@@ -269,7 +271,10 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
                 6 -> layoutInflater.inflate(R.layout.home_listening_stats_card, parent, false)
                 else -> layoutInflater.inflate(R.layout.home_horizontal_row, parent, false).apply {
                     val list = findViewById<RecyclerView>(R.id.home_horizontal_list)
-                    list.layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
+                    list.layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false).apply {
+                        initialPrefetchItemCount = 3
+                    }
+                    list.setRecycledViewPool(horizontalPool)
                     list.itemAnimator = null
                     list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
                         override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) =
@@ -360,7 +365,6 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
             val list = holder.itemView.findViewById<RecyclerView>(R.id.home_horizontal_list)
             if (list != null) {
                 holder.key?.let { horizontalStates[it] = list.layoutManager?.onSaveInstanceState() }
-                list.adapter = null
                 holder.key = null
             } else unbind(holder.itemView)
         }

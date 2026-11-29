@@ -94,14 +94,18 @@ class DiscourseClipService : Service() {
                     if (processing) check(downloads.verifiedFile(audio) != null) { "Offline discourse is no longer available" }
                     check(downloads.download(audio)) { "Cannot download source" }
                     var source = downloads.verifiedFile(audio)
+                    var lastPercent: Int? = Int.MIN_VALUE
                     while (source == null) {
                         ensureActive()
                         downloads.refresh(listOf(audio))
                         val progress = downloads.progress(audio)
                         check(progress.state != DiscourseDownloadState.FAILED) { "Source download failed" }
-                        mutableStatus.value = ClipExportStatus(R.string.clip_downloading_source, progress.percent)
-                        notifications.notify(NOTIFICATION, notification(getString(R.string.clip_downloading_source), progress.percent).build())
-                        delay(1_000)
+                        if (progress.percent != lastPercent) {
+                            lastPercent = progress.percent
+                            mutableStatus.value = ClipExportStatus(R.string.clip_downloading_source, progress.percent)
+                            notifications.notify(NOTIFICATION, notification(getString(R.string.clip_downloading_source), progress.percent).build())
+                        }
+                        delay(if (progress.percent == null) 2_500L else 1_000L)
                         source = downloads.verifiedFile(audio)
                     }
                     wakeLock.acquire(10 * 60 * 1_000L)

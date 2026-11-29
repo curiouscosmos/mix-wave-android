@@ -394,13 +394,17 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
         val player = mediaplayer
         playbackWatchdog = launch {
             while (isActive && player === mediaplayer) {
-                delay(1000)
                 val now = SystemClock.elapsedRealtime()
                 val paused = pauseRequestedAt != 0L
-                val stalled = if (paused) now - pauseRequestedAt >= 2000L
-                    else (isPlaying() || recoveringInput) && now - lastPlaybackProgress >= 30000L
+                val waitMs = if (paused) (2000L - (now - pauseRequestedAt)).coerceAtLeast(100L)
+                else (30000L - (now - lastPlaybackProgress)).coerceAtLeast(1000L)
+                delay(waitMs)
+                val after = SystemClock.elapsedRealtime()
+                val stillPaused = pauseRequestedAt != 0L
+                val stalled = if (stillPaused) after - pauseRequestedAt >= 2000L
+                    else (isPlaying() || recoveringInput) && after - lastPlaybackProgress >= 30000L
                 if (stalled && !hasRenderer && !isVideoPlaying()) {
-                    recoverAudioPlayback(paused)
+                    recoverAudioPlayback(stillPaused)
                     return@launch
                 }
             }

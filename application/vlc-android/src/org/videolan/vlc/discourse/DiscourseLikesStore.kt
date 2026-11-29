@@ -24,10 +24,10 @@ internal class DiscourseLikesStore(
     private val mutableState = MutableStateFlow(State(ids(DISCOURSES), ids(AUDIOS)))
     val state = mutableState.asStateFlow()
 
-    suspend fun refresh(request: suspend () -> UserLikesResponse) = mutex.withLock {
+    suspend fun refresh(request: suspend () -> UserLikesResponse): Boolean = mutex.withLock {
         val age = now() - settings.getLong(FETCHED_AT, 0L)
         if (settings.contains(DISCOURSES) && settings.contains(AUDIOS) && settings.contains(FETCHED_AT) &&
-            age >= 0 && age < TTL) return@withLock
+            age >= 0 && age < TTL) return@withLock false
         val response = request()
         settings.edit()
             .putStringSet(DISCOURSES, response.discourseIds)
@@ -35,6 +35,7 @@ internal class DiscourseLikesStore(
             .putLong(FETCHED_AT, now())
             .apply()
         synchronized(this) { publish() }
+        true
     }
 
     suspend fun like(id: String, audio: Boolean, totalLikes: Int, request: suspend () -> LikeData): LikeData? =
