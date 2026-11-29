@@ -1,37 +1,123 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<org.videolan.vlc.gui.view.SwipeRefreshLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/categories_swipe"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/discourse_detail_background">
 
-    <LinearLayout
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/categories_scroll"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingHorizontal="5dp"
-        android:paddingTop="10dp">
-
-        <ProgressBar
-            android:id="@+id/categories_progress"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginTop="12dp"
-            android:contentDescription="@string/loading"
-            android:visibility="gone" />
-
-        <TextView
-            android:id="@+id/categories_status"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center"
-            android:minHeight="48dp"
-            android:textColor="@color/discourse_catalogue_text" />
+        android:layout_height="match_parent"
+        android:clipToPadding="false">
 
         <LinearLayout
-            android:id="@+id/categories_list"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical" />
-    </LinearLayout>
-</androidx.core.widget.NestedScrollView>
+            android:orientation="vertical"
+            android:paddingHorizontal="9dp"
+            android:paddingTop="10dp"
+            android:paddingBottom="108dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="5dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:text="@string/categories_explore_heading"
+                        android:textColor="@color/discourse_catalogue_text"
+                        android:textSize="24sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/categories_subtitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:textColor="@color/discourse_catalogue_secondary"
+                        android:textSize="13sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/categories_surprise"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minHeight="38dp"
+                    android:paddingHorizontal="12dp"
+                    android:text="@string/categories_surprise"
+                    android:textAllCaps="false"
+                    android:textColor="@color/discourse_catalogue_text"
+                    android:textSize="12sp"
+                    android:visibility="gone"
+                    app:backgroundTint="@color/discourse_catalogue_surface_end"
+                    app:cornerRadius="20dp"
+                    app:icon="@drawable/ic_shuffle"
+                    app:iconPadding="6dp"
+                    app:iconSize="15dp"
+                    app:iconTint="@color/track_card_accent"
+                    app:strokeColor="@color/discourse_card_background_border"
+                    app:strokeWidth="1dp" />
+            </LinearLayout>
+
+            <EditText
+                android:id="@+id/categories_filter"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginHorizontal="5dp"
+                android:layout_marginTop="10dp"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/discourse_catalogue_filter_background"
+                android:drawableStart="@drawable/ic_search"
+                android:drawablePadding="10dp"
+                android:drawableTint="@color/discourse_catalogue_secondary"
+                android:hint="@string/categories_filter_hint"
+                android:imeOptions="actionSearch"
+                android:importantForAutofill="no"
+                android:inputType="text"
+                android:maxLines="1"
+                android:paddingHorizontal="14dp"
+                android:textColor="@color/discourse_catalogue_text"
+                android:textColorHint="@color/discourse_catalogue_secondary"
+                android:textSize="14sp" />
+
+            <ProgressBar
+                android:id="@+id/categories_progress"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="12dp"
+                android:contentDescription="@string/loading"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/categories_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:minHeight="48dp"
+                android:textColor="@color/discourse_catalogue_secondary"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:id="@+id/categories_list"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
+</org.videolan.vlc.gui.view.SwipeRefreshLayout>

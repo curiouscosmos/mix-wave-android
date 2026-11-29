@@ -5,6 +5,16 @@
     <string name="categories">Categories</string>
     <string name="categories_empty">No categories found</string>
     <string name="categories_load_failed">Could not load categories</string>
+    <string name="categories_explore_heading">Explore Topics</string>
+    <string name="categories_surprise">Surprise me</string>
+    <string name="categories_filter_hint">Filter topics…</string>
+    <string name="categories_featured_badge">FEATURED TOPIC</string>
+    <string name="categories_explore_cta">Explore</string>
+    <string name="categories_no_matches">No topics match \"%1$s\"</string>
+    <plurals name="categories_topic_count">
+        <item quantity="one">%d spiritual path &amp; theme</item>
+        <item quantity="other">%d spiritual paths &amp; themes</item>
+    </plurals>
     <string name="load_error_retry">%1$s. %2$s</string>
     <item type="id" name="nav_search" />
 </resources>
