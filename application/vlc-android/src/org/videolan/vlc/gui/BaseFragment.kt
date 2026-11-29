@@ -27,6 +27,7 @@ import org.videolan.vlc.gui.browser.KEY_MEDIA
 import org.videolan.vlc.gui.helpers.FloatingActionButtonBehavior
 import org.videolan.vlc.gui.helpers.UiTools.isTablet
 import org.videolan.vlc.gui.view.SwipeRefreshLayout
+import org.videolan.vlc.util.Analytics
 
 abstract class BaseFragment : Fragment(), ActionMode.Callback {
     var actionMode: ActionMode? = null
@@ -53,6 +54,8 @@ abstract class BaseFragment : Fragment(), ActionMode.Callback {
         get() = (activity as? AudioPlayerContainerActivity)?.menu
 
     open val isMainNavigationPoint = true
+    open val analyticsScreenName: String?
+        get() = this::class.java.simpleName.removeSuffix("Fragment")
 
     abstract fun getTitle(): String
     open fun onFabPlayClick(view: View) {}
@@ -86,6 +89,13 @@ abstract class BaseFragment : Fragment(), ActionMode.Callback {
         updateActionBar()
         setFabPlayVisibility(hasFAB())
         fabPlay?.setOnClickListener { v -> onFabPlayClick(v) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        analyticsScreenName?.let {
+            Analytics.logScreenView(requireContext(), it, this::class.java.simpleName)
+        }
     }
 
     private fun updateFabPlayView() {

@@ -43,6 +43,11 @@ class ListeningStatsActivity : AppCompatActivity() {
         val total: Int, val track: ClipTrackCount?, val discourse: Pair<String?, Int>?, val hasUnknownDiscourse: Boolean
     )
 
+    override fun onResume() {
+        super.onResume()
+        org.videolan.vlc.util.Analytics.logScreenView(this, "Listening Stats", this::class.java.simpleName)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)

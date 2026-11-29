@@ -68,6 +68,7 @@ import java.io.IOException
  * Activity showing the different ways to report some feedback
  */
 class FeedbackActivity : BaseActivity(), DebugLogService.Client.Callback {
+    override val analyticsScreenName = "Feedback"
 
     internal lateinit var binding: AboutFeedbackActivityBinding
     override fun getSnackAnchorView(overAudioPlayer: Boolean) = binding.root

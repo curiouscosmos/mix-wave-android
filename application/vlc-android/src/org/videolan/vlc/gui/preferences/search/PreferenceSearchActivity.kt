@@ -43,6 +43,7 @@ import org.videolan.vlc.viewmodels.PreferenceSearchModel
 import java.util.Locale
 
 class PreferenceSearchActivity : BaseActivity(), TextWatcher, PreferenceItemAdapter.ClickHandler {
+    override val analyticsScreenName = "Settings Search"
     private lateinit var binding: PreferencesSearchActivityBinding
     private lateinit var viewmodel: PreferenceSearchModel
     private lateinit var adapter: PreferenceItemAdapter

@@ -91,6 +91,11 @@ class CategoryDiscoursesActivity : AppCompatActivity() {
         model.load()
     }
 
+    override fun onResume() {
+        super.onResume()
+        org.videolan.vlc.util.Analytics.logScreenView(this, "Category Discourses", this::class.java.simpleName)
+    }
+
     private inner class CardAdapter : ListAdapter<Discourse, CardHolder>(object : DiffUtil.ItemCallback<Discourse>() {
         override fun areItemsTheSame(oldItem: Discourse, newItem: Discourse) = oldItem.id == newItem.id
         override fun areContentsTheSame(oldItem: Discourse, newItem: Discourse) = oldItem == newItem

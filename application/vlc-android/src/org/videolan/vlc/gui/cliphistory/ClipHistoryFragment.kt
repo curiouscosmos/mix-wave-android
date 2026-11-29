@@ -45,6 +45,7 @@ class ClipHistoryFragment : BaseFragment() {
     private var pendingClip: Triple<String, Long, Long>? = null
 
     override fun getTitle() = getString(R.string.clip_history)
+    override val analyticsScreenName = "Clip History"
 
     override fun onCreateActionMode(mode: ActionMode, menu: Menu) = false
     override fun onActionItemClicked(mode: ActionMode, item: MenuItem) = false

@@ -69,6 +69,7 @@ import org.videolan.vlc.gui.MainActivity
 import org.videolan.vlc.gui.helpers.UiTools
 import org.videolan.vlc.gui.helpers.UiTools.addToPlaylist
 import org.videolan.vlc.gui.view.SwipeRefreshLayout
+import org.videolan.vlc.util.Analytics
 import org.videolan.vlc.viewmodels.DiscourseViewModel
 import org.videolan.resources.util.registerReceiverCompat
 
@@ -106,6 +107,7 @@ class DiscourseFragment : BaseFragment() {
     private var trackThumbnail: Bitmap? = null
     private var downloadAllUnlocked = false
     private val downloadAllUnlock = DownloadAllUnlock()
+    private var trackedDiscourseId: String? = null
     private val downloadReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             refreshDownloadIndicators(intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L))
@@ -113,6 +115,8 @@ class DiscourseFragment : BaseFragment() {
     }
 
     override fun getTitle() = if (detailOnly) "" else getString(R.string.discourse)
+    override val analyticsScreenName: String
+        get() = if (detailOnly) "Discourse Detail" else "Discourses"
 
     fun openDiscourse(discourse: Discourse) {
         DiscourseDetailActivity.open(requireContext(), discourse)
@@ -126,6 +130,7 @@ class DiscourseFragment : BaseFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        trackedDiscourseId = savedInstanceState?.getString("tracked_discourse_id")
         likesUi = DiscourseLikesUi(requireContext(), viewLifecycleOwner)
         downloads = DiscourseDownloadStore(requireContext())
         playbackStore = DiscoursePlaybackStore(requireContext())
@@ -230,6 +235,11 @@ class DiscourseFragment : BaseFragment() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("tracked_discourse_id", trackedDiscourseId)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onResume() {
         super.onResume()
         if (!detailOnly) model.load()
@@ -262,6 +272,7 @@ class DiscourseFragment : BaseFragment() {
             DiscourseViewModel.State.Idle, DiscourseViewModel.State.Loading -> showState(null, loading = true)
             DiscourseViewModel.State.Error -> showState(getString(R.string.discourse_load_failed)) { model.load() }
             is DiscourseViewModel.State.Catalogue -> {
+                trackedDiscourseId = null
                 backCallback.isEnabled = false
                 detail.isVisible = false
                 catalogue.isVisible = true
@@ -280,6 +291,11 @@ class DiscourseFragment : BaseFragment() {
                 }
             }
             is DiscourseViewModel.State.Detail -> {
+                val discourseTitle = value.discourse.title.trim()
+                if (discourseTitle.isNotEmpty() && trackedDiscourseId != value.discourse.id) {
+                    trackedDiscourseId = value.discourse.id
+                    Analytics.logDiscourseView(requireContext(), discourseTitle)
+                }
                 (activity as? DiscourseDetailActivity)?.playNotificationTrack(value.tracks, value.error)
                 backCallback.isEnabled = !detailOnly
                 catalogue.isVisible = false

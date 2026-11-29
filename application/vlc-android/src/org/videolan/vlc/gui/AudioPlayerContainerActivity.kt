@@ -498,6 +498,9 @@ open class AudioPlayerContainerActivity : BaseActivity(), KeycodeListener, Sched
             }
 
             override fun onStateChanged(bottomSheet: View, newState: Int) {
+                if (newState == STATE_EXPANDED) {
+                    org.videolan.vlc.util.Analytics.logScreenView(this@AudioPlayerContainerActivity, "Audio Player", AudioPlayer::class.java.simpleName)
+                }
                 onPlayerStateChanged(bottomSheet, newState)
                 hideStatusIfNeeded(newState)
                 audioPlayer.onStateChanged(newState)

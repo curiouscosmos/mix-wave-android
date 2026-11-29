@@ -31,6 +31,7 @@ class DiscoursesFragment : BaseFragment(), TabLayout.OnTabSelectedListener, Filt
     }
 
     override fun getTitle() = getString(R.string.discourses)
+    override val analyticsScreenName: String? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?) =
         inflater.inflate(R.layout.source_browser, container, false)
@@ -101,7 +102,7 @@ class DiscoursesFragment : BaseFragment(), TabLayout.OnTabSelectedListener, Filt
     override fun setSearchVisibility(visible: Boolean) = currentFragment<Filterable>()?.setSearchVisibility(visible) ?: Unit
     override fun allowedToExpand() = currentFragment<Filterable>()?.allowedToExpand() == true
 
-    private companion object {
+    companion object {
         const val DISCOURSE_TAB = 0
         const val LOCAL_TAB = 1
         const val TAB_COUNT = 2

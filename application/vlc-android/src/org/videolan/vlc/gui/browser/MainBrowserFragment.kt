@@ -194,6 +194,7 @@ class MainBrowserFragment : BaseFragment(), View.OnClickListener, CtxActionRecei
     }
 
     override fun getTitle() = getString(R.string.browse)
+    override val analyticsScreenName = "Browse"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         Settings.getInstance(requireActivity()).edit {

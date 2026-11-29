@@ -42,6 +42,7 @@ import org.videolan.vlc.gui.helpers.applyTheme
 import org.videolan.vlc.gui.helpers.hf.PinCodeDelegate
 import org.videolan.vlc.gui.helpers.hf.checkPIN
 import org.videolan.vlc.media.MediaUtils
+import org.videolan.vlc.util.Analytics
 import org.videolan.vlc.util.FileUtils
 import org.videolan.vlc.util.Permissions
 import org.videolan.vlc.viewmodels.DisplaySettingsViewModel
@@ -55,6 +56,7 @@ abstract class BaseActivity : AppCompatActivity() {
     private val displaySettingsViewModel: DisplaySettingsViewModel by viewModels()
 
     open val displayTitle = false
+    open val analyticsScreenName: String? = null
     open fun forcedTheme():Int? = null
 
     /**
@@ -131,6 +133,9 @@ abstract class BaseActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         Permissions.emptyCache()
+        analyticsScreenName?.let {
+            Analytics.logScreenView(this, it, this::class.java.simpleName)
+        }
     }
 
     override fun onRequestPermissionsResult(

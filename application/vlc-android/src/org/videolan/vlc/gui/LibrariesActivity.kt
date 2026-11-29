@@ -32,6 +32,7 @@ import org.videolan.vlc.gui.helpers.SelectorViewHolder
  * Activity showing the different libraries used by VLC for Android and their licenses
  */
 class LibrariesActivity : BaseActivity() {
+    override val analyticsScreenName = "Libraries"
 
     private lateinit var adapter: LibrariesAdapter
     private lateinit var model: LicenseModel

@@ -302,6 +302,7 @@ class PlaylistFragment : BaseAudioBrowser<PlaylistsViewModel>(), SwipeRefreshLay
     }
 
     override fun getTitle(): String = getString(R.string.playlists)
+    override val analyticsScreenName = "Playlists"
 
     override fun getCurrentRV(): RecyclerView = playlists
 

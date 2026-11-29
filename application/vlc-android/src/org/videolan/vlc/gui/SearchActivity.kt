@@ -27,6 +27,7 @@ import org.videolan.vlc.gui.view.EmptyLoadingState
 import org.videolan.vlc.media.MediaUtils
 
 open class SearchActivity : BaseActivity(), TextWatcher, TextView.OnEditorActionListener {
+    override val analyticsScreenName = "Local Search"
 
     private lateinit var medialibrary: Medialibrary
     private lateinit var binding: SearchActivityBinding

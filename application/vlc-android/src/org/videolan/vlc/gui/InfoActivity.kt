@@ -69,6 +69,7 @@ private const val TAG_FAB_VISIBILITY = "FAB"
 
 class InfoActivity : AudioPlayerContainerActivity(), View.OnClickListener, PathAdapterListener,
         IPathOperationDelegate by PathOperationDelegate() {
+    override val analyticsScreenName = "Media Info"
 
     private lateinit var item: MediaLibraryItem
     private lateinit var adapter: MediaInfoAdapter

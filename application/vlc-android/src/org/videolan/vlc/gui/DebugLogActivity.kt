@@ -47,6 +47,10 @@ import org.videolan.vlc.util.share
 import java.io.File
 
 class DebugLogActivity : AppCompatActivity(), DebugLogService.Client.Callback {
+    override fun onResume() {
+        super.onResume()
+        org.videolan.vlc.util.Analytics.logScreenView(this, "Debug Logs", this::class.java.simpleName)
+    }
     private lateinit var client: DebugLogService.Client
     private var logList: MutableList<String> = ArrayList()
     private lateinit var logAdapter: ArrayAdapter<String>

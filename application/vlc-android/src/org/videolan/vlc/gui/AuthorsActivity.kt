@@ -25,6 +25,7 @@ import org.videolan.vlc.gui.helpers.SelectorViewHolder
  * Activity showing the different libraries used by VLC for Android and their licenses
  */
 class AuthorsActivity : BaseActivity() {
+    override val analyticsScreenName = "Authors"
 
     internal lateinit var binding: AboutAuthorsActivityBinding
     override fun getSnackAnchorView(overAudioPlayer:Boolean) = binding.root

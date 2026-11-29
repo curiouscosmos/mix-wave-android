@@ -196,6 +196,7 @@ import org.videolan.vlc.providers.medialibrary.KEY_AUDIO_MIXER_LOOP
 import org.videolan.vlc.providers.medialibrary.KEY_AUDIO_MIXER_SELECTED
 import org.videolan.vlc.providers.medialibrary.KEY_AUDIO_MIXER_VOLUME
 import org.videolan.vlc.util.AccessControl
+import org.videolan.vlc.util.Analytics
 import org.videolan.vlc.util.FlagSet
 import org.videolan.vlc.util.LifecycleAwareScheduler
 import org.videolan.vlc.util.NetworkConnectionManager
@@ -1131,6 +1132,18 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
     }
 
     private fun recordQualifiedPlayback(media: MediaWrapper) {
+        val snapshot = media.discourseAudioSnapshot()
+        val trackName = snapshot?.title?.takeIf { it.isNotBlank() }
+            ?: media.title?.takeIf { it.isNotBlank() }
+            ?: media.fileName
+        if (!trackName.isNullOrBlank()) {
+            Analytics.logTrackPlay(
+                context = this,
+                trackName = trackName,
+                discourseName = snapshot?.discourseName,
+                isDiscourse = snapshot != null || media.discoursePlaybackIds() != null
+            )
+        }
         lifecycleScope.launch { playlistManager.recordRecentlyPlayed(media) }
         val ids = media.discoursePlaybackIds() ?: return
         if (settings.getBoolean(KEY_INCOGNITO, false)) return

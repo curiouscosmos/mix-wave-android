@@ -147,6 +147,7 @@ import java.security.SecureRandom
 import kotlin.math.min
 
 open class HeaderMediaListActivity : AudioPlayerContainerActivity(), IEventsHandler<MediaLibraryItem>, IListEventsHandler, ActionMode.Callback, View.OnClickListener, CtxActionReceiver, Filterable, SearchView.OnQueryTextListener, MenuItem.OnActionExpandListener {
+    override val analyticsScreenName = "Playlist Detail"
 
     private var lastDismissedPosition: Int = -1
     private lateinit var searchView: SearchView

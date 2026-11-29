@@ -62,6 +62,15 @@ abstract class BasePreferenceFragment : PreferenceFragmentCompat() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        val screenName = when (this) {
+            is PreferencesFragment -> "Settings"
+            else -> "Settings - ${this::class.java.simpleName.removePrefix("Preferences")}"
+        }
+        org.videolan.vlc.util.Analytics.logScreenView(requireContext(), screenName, this::class.java.simpleName)
+    }
+
     protected fun loadFragment(fragment: Fragment) {
         requireActivity().supportFragmentManager.beginTransaction().replace(R.id.fragment_placeholder, fragment)
                 .addToBackStack("main")

@@ -62,6 +62,11 @@ class FavouriteDiscoursesActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        org.videolan.vlc.util.Analytics.logScreenView(this, "Favourite Discourses", this::class.java.simpleName)
+    }
+
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (item.itemId == android.R.id.home) {
             finish()

@@ -44,6 +44,10 @@ import org.videolan.vlc.util.Permissions
 const val ONBOARDING_DONE_KEY = "app_onboarding_done"
 
 class OnboardingActivity : AppCompatActivity(), OnboardingFragmentListener {
+    override fun onResume() {
+        super.onResume()
+        org.videolan.vlc.util.Analytics.logScreenView(this, "Onboarding", this::class.java.simpleName)
+    }
     private lateinit var nextButton: Button
     private val viewModel: OnboardingViewModel by viewModels()
     override fun onCreate(savedInstanceState: Bundle?) {

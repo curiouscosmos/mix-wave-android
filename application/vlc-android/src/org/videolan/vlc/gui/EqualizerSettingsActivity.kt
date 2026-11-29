@@ -65,6 +65,7 @@ private const val FILE_PICKER_ALL_RESULT_CODE = 10001
  * @constructor Create empty Equalizer settings activity
  */
 class EqualizerSettingsActivity : BaseActivity() {
+    override val analyticsScreenName = "Equalizer Settings"
 
     private var scrollTopNext: Boolean = false
     private lateinit var adapter: EqualizerSettingsAdapter

@@ -114,6 +114,7 @@ class AudioAlbumsSongsFragment : BaseAudioBrowser<AlbumSongsViewModel>(), SwipeR
     }
 
     override fun getTitle(): String = viewModel.parent.title
+    override val analyticsScreenName = "Albums & Songs"
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         return inflater.inflate(R.layout.audio_albums_songs, container, false)

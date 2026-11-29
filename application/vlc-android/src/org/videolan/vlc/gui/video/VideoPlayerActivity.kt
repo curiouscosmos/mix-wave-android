@@ -747,6 +747,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
     override fun onResume() {
         overridePendingTransition(0, 0)
         super.onResume()
+        org.videolan.vlc.util.Analytics.logScreenView(this, "Video Player", this::class.java.simpleName)
         isShowingDialog = false
         waitingForPin = false
 

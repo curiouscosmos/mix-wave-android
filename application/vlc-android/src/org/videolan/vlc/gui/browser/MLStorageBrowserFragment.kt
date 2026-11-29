@@ -77,6 +77,7 @@ class MLStorageBrowserFragment : BaseFragment(), IStorageFragmentDelegate by Sto
     private var alertDialog: AlertDialog? = null
 
     override fun getTitle() = getString(if (arguments?.getBoolean(FROM_ONBOARDING, false) == true) R.string.medialibrary_directories else  R.string.directories_summary)
+    override val analyticsScreenName = "Storage Browser"
 
     override fun onCreateActionMode(mode: ActionMode?, menu: Menu?) = false
 

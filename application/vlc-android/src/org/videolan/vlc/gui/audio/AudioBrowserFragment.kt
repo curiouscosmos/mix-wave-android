@@ -494,6 +494,12 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
     }
 
     override fun getTitle(): String = getString(R.string.music)
+    override val analyticsScreenName: String
+        get() = when (currentTab) {
+            MIXER_TAB -> "Audio Mixer"
+            PLAYLISTS_TAB -> "Playlists"
+            else -> "Local Tracks"
+        }
 
     override fun enableSearchOption() = true
 
@@ -555,6 +561,7 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
     }
 
     override fun onTabSelected(tab: TabLayout.Tab) {
+        val tabChanged = currentTab != tab.position
         adapter = adapters[tab.position]
         viewModel.currentTab = tab.position
         setupProvider()
@@ -564,6 +571,9 @@ class AudioBrowserFragment : BaseAudioBrowser<AudioBrowserViewModel>(), IListEve
         binding.songsFastScroller.setRecyclerView(lists[tab.position], viewModel.providers[tab.position])
         if (Medialibrary.getInstance().isInitiated) setRefreshing(viewModel.providers[currentTab].isRefreshing)
         activity?.invalidateOptionsMenu()
+        if (tabChanged && isResumed) {
+            org.videolan.vlc.util.Analytics.logScreenView(requireContext(), analyticsScreenName, this::class.java.simpleName)
+        }
     }
 
     override fun onTabUnselected(tab: TabLayout.Tab) {
