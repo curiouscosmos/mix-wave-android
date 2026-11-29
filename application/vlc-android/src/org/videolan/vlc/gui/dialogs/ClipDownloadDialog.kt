@@ -15,6 +15,7 @@ import android.widget.FrameLayout
 import android.widget.ArrayAdapter
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import androidx.appcompat.app.AlertDialog
@@ -23,6 +24,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -55,6 +57,7 @@ class ClipDownloadDialog : VLCBottomSheetDialogFragment() {
     private var fadeOut = false
     private var exportFolderUri: String? = null
     private var exportFolderName: String? = null
+    private var exportFolderError: Int? = null
     private var sheetBehavior: BottomSheetBehavior<FrameLayout>? = null
     private var lastPercent: Int? = null
 
@@ -72,6 +75,7 @@ class ClipDownloadDialog : VLCBottomSheetDialogFragment() {
         fadeOut = savedInstanceState?.getBoolean("fade_out") == true
         exportFolderUri = if (savedInstanceState != null) savedInstanceState.getString("export_folder_uri") else ClipExportFolder.uri(requireContext())
         exportFolderName = if (savedInstanceState != null) savedInstanceState.getString("export_folder_name") else ClipExportFolder.name(requireContext())
+        exportFolderError = savedInstanceState?.getInt("export_folder_error", 0)?.takeIf { it != 0 }
         output = ClipOutput.valueOf(savedInstanceState?.getString("output") ?: "AUDIO")
         visualUri = savedInstanceState?.getString("visual_uri")
         videoRatio = ClipVideoRatio.valueOf(savedInstanceState?.getString("video_ratio") ?: "ORIGINAL")
@@ -93,6 +97,7 @@ class ClipDownloadDialog : VLCBottomSheetDialogFragment() {
         outState.putBoolean("fade_out", fadeOut)
         outState.putString("export_folder_uri", exportFolderUri)
         outState.putString("export_folder_name", exportFolderName)
+        outState.putInt("export_folder_error", exportFolderError ?: 0)
         outState.putString("output", output.name)
         outState.putString("visual_uri", visualUri)
         outState.putString("video_ratio", videoRatio.name)
@@ -112,11 +117,14 @@ class ClipDownloadDialog : VLCBottomSheetDialogFragment() {
                     }
                     exportFolderUri = uri.toString()
                     exportFolderName = name
+                    exportFolderError = null
                     if (view != null) renderExportFolder()
                 } catch (error: kotlinx.coroutines.CancellationException) {
                     throw error
                 } catch (_: Exception) {
-                    if (isAdded) UiTools.snacker(requireActivity(), R.string.clip_export_folder_unavailable)
+                    exportFolderError = R.string.clip_export_folder_unavailable
+                    if (view != null) renderExportFolder()
+                    showMessage(R.string.clip_export_folder_unavailable)
                 }
             }
         }
@@ -133,14 +141,20 @@ class ClipDownloadDialog : VLCBottomSheetDialogFragment() {
                 visualUri = uri.toString()
                 requestExport()
             } catch (_: Exception) {
-                UiTools.snacker(requireActivity(), R.string.clip_visual_failed)
+                showMessage(R.string.clip_visual_failed)
             }
         }
     }
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (exportFolderUri != null || Build.VERSION.SDK_INT >= 29 || ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED)
+        if (exportFolderUri != null || Build.VERSION.SDK_INT >= 29 || ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+            exportFolderError = null
+            if (view != null) renderExportFolder()
             export()
-        else UiTools.snacker(requireActivity(), R.string.clip_permission)
+        } else {
+            exportFolderError = R.string.clip_permission
+            if (view != null) renderExportFolder()
+            showMessage(R.string.clip_permission)
+        }
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
@@ -172,11 +186,12 @@ class ClipDownloadDialog : VLCBottomSheetDialogFragment() {
                                 withContext(Dispatchers.IO) { ClipExportFolder.save(context, null, null) }
                                 exportFolderUri = null
                                 exportFolderName = null
+                                exportFolderError = null
                                 renderExportFolder()
                             } catch (error: kotlinx.coroutines.CancellationException) {
                                 throw error
                             } catch (_: Exception) {
-                                UiTools.snacker(requireActivity(), R.string.clip_export_folder_save_failed)
+                                showMessage(R.string.clip_export_folder_save_failed)
                             }
                         }
                     } else folderPicker.launch(exportFolderUri?.let(android.net.Uri::parse))
@@ -222,6 +237,7 @@ class ClipDownloadDialog : VLCBottomSheetDialogFragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         loadArtwork()
+        verifyExportFolder()
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 DiscourseClipService.status.collect { renderStatus(it) }
@@ -257,7 +273,7 @@ class ClipDownloadDialog : VLCBottomSheetDialogFragment() {
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (_: Exception) {
-                UiTools.snacker(requireActivity(), R.string.clip_history_save_failed)
+                showMessage(R.string.clip_history_save_failed)
             } finally {
                 savingHistory = false
             }
@@ -349,17 +365,49 @@ class ClipDownloadDialog : VLCBottomSheetDialogFragment() {
         if (!running) binding.clipExportCancel.isEnabled = true
     }
 
+    private fun verifyExportFolder() {
+        val folder = exportFolderUri ?: return
+        val context = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val writable = withContext(Dispatchers.IO) {
+                runCatching { ClipExportFolder.directory(context, folder) }.isSuccess
+            }
+            if (exportFolderUri != folder || view == null) return@launch
+            exportFolderError = if (writable) null else R.string.clip_export_folder_unavailable
+            renderExportFolder()
+        }
+    }
+
+    private fun showMessage(@StringRes messageRes: Int, duration: Int = Snackbar.LENGTH_LONG) {
+        if (!isAdded) return
+        val anchor = dialog?.findViewById<View>(com.google.android.material.R.id.coordinator) ?: view
+        if (anchor != null) {
+            val snackbar = Snackbar.make(anchor, messageRes, duration)
+            val sheetElevation = dialog?.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)?.elevation ?: 0f
+            snackbar.view.elevation = maxOf(snackbar.view.elevation, sheetElevation + 16f)
+            snackbar.show()
+        } else {
+            UiTools.snacker(requireActivity(), messageRes)
+        }
+    }
+
     private fun requestExport() {
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val context = requireContext().applicationContext
                 val folder = exportFolderUri
                 if (folder != null) withContext(Dispatchers.IO) { ClipExportFolder.directory(context, folder) }
+                if (exportFolderError != null) {
+                    exportFolderError = null
+                    renderExportFolder()
+                }
                 requestExportPermissions()
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (_: Exception) {
-                UiTools.snacker(requireActivity(), R.string.clip_export_folder_unavailable)
+                exportFolderError = R.string.clip_export_folder_unavailable
+                renderExportFolder()
+                showMessage(R.string.clip_export_folder_unavailable)
             }
         }
     }
@@ -367,6 +415,12 @@ class ClipDownloadDialog : VLCBottomSheetDialogFragment() {
     private fun renderExportFolder() {
         binding.clipExportFolderName.text = if (exportFolderUri == null) getString(R.string.clip_export_folder_default)
             else exportFolderName ?: getString(R.string.clip_export_folder_selected)
+        binding.clipExportFolderName.setTextColor(ContextCompat.getColor(
+            requireContext(),
+            if (exportFolderError != null) R.color.clip_export_accent else R.color.clip_export_text_secondary
+        ))
+        binding.clipExportFolderError.isVisible = exportFolderError != null
+        exportFolderError?.let(binding.clipExportFolderError::setText)
     }
 
     private fun showVideoRatioPicker() {
@@ -425,10 +479,13 @@ class ClipDownloadDialog : VLCBottomSheetDialogFragment() {
                     exportFolderUri = exportFolderUri,
                     captionPath = if (binding.clipExportCaptions.isChecked) audio.ccPath else null
                 ))
-            UiTools.snacker(requireActivity(), if (started) R.string.clip_started else R.string.clip_busy)
+            showMessage(
+                if (started) R.string.clip_started else R.string.clip_busy,
+                if (started) Snackbar.LENGTH_SHORT else Snackbar.LENGTH_LONG
+            )
             exporting = true
         } catch (_: Exception) {
-            UiTools.snacker(requireActivity(), R.string.clip_failed)
+            showMessage(R.string.clip_failed)
         }
     }
 

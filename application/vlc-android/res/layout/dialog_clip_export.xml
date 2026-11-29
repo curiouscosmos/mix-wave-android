@@ -300,6 +300,21 @@
                             android:textColor="@color/clip_export_accent" />
                 </LinearLayout>
 
+                <TextView
+                        android:id="@+id/clip_export_folder_error"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="16dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/clip_export_error_background"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="10dp"
+                        android:text="@string/clip_export_folder_unavailable"
+                        android:textColor="@color/clip_export_ring_icon"
+                        android:textSize="13sp"
+                        android:visibility="gone"
+                        tools:visibility="visible" />
+
                 <LinearLayout
                         android:id="@+id/clip_export_actions"
                         android:layout_width="match_parent"
