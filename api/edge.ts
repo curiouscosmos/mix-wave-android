@@ -270,6 +270,19 @@ const jsonResponse = (
 		},
 	});
 
+const noStoreJsonResponse = (
+	data: unknown,
+	status = 200,
+) =>
+	new Response(JSON.stringify(data), {
+		status,
+		headers: {
+			"content-type": "application/json",
+			"cache-control": "no-store, no-cache, must-revalidate",
+			pragma: "no-cache",
+		},
+	});
+
 const hasValidApiKey = (request: Request) =>
 	Boolean(API_KEY) && request.headers.get("x-api-key") === API_KEY;
 
@@ -331,7 +344,7 @@ async function getTopListening(url: URL): Promise<Response> {
 
 async function getUserLikes(url: URL): Promise<Response> {
 	const userId = url.searchParams.get("user_id")?.trim();
-	if (!userId) return jsonResponse({ error: "user_id is required." }, 400);
+	if (!userId) return noStoreJsonResponse({ error: "user_id is required." }, 400);
 
 	const [discourses, audios] = await Promise.all([
 		db.execute({
@@ -344,7 +357,7 @@ async function getUserLikes(url: URL): Promise<Response> {
 		}),
 	]);
 
-	return jsonResponse({
+	return noStoreJsonResponse({
 		discourse: discourses.rows.map((row) => row.discourse_id),
 		discourse_audio: audios.rows.map((row) => row.discourse_audio_id),
 	});
@@ -355,38 +368,42 @@ async function deleteUserLike(url: URL): Promise<Response> {
 	const discourseId = url.searchParams.get("discourse_id")?.trim();
 	const audioId = url.searchParams.get("discourse_audio_id")?.trim();
 	if (!userId || Boolean(discourseId) === Boolean(audioId)) {
-		return jsonResponse({ error: "user_id and exactly one of discourse_id or discourse_audio_id are required." }, 400);
+		return noStoreJsonResponse({ error: "user_id and exactly one of discourse_id or discourse_audio_id are required." }, 400);
 	}
 
 	if (discourseId) {
-		const result = await db.execute({
-			sql: "DELETE FROM discourse_likes WHERE discourse_id = ? AND liked_by_user_id = ?",
-			args: [discourseId, userId],
-		});
-		if (result.rowsAffected) {
-			await db.execute({
-				sql: "UPDATE discourse SET total_likes = MAX(0, total_likes - 1) WHERE id = ?",
+		const [result, , count] = await db.batch([
+			{
+				sql: "DELETE FROM discourse_likes WHERE discourse_id = ? AND liked_by_user_id = ?",
+				args: [discourseId, userId],
+			},
+			{
+				sql: "UPDATE discourse SET total_likes = (SELECT COUNT(*) FROM discourse_likes WHERE discourse_id = ?) WHERE id = ?",
+				args: [discourseId, discourseId],
+			},
+			{
+				sql: "SELECT total_likes FROM discourse WHERE id = ?",
 				args: [discourseId],
-			});
-		}
-
-		const count = await db.execute({
-			sql: "SELECT total_likes FROM discourse WHERE id = ?",
-			args: [discourseId],
-		});
-		return jsonResponse({ data: { discourse_id: discourseId, liked_by_user_id: userId, unliked: Boolean(result.rowsAffected), total_likes: Number(count.rows[0]?.total_likes ?? 0) } });
+			},
+		], "write");
+		return noStoreJsonResponse({ data: { discourse_id: discourseId, liked_by_user_id: userId, unliked: Boolean(result.rowsAffected), total_likes: Number(count.rows[0]?.total_likes ?? 0) } });
 	}
 
-	const result = await db.execute({
-		sql: "DELETE FROM discourse_audio_likes WHERE discourse_audio_id = ? AND liked_by_user_id = ?",
-		args: [audioId, userId],
-	});
-	if (result.rowsAffected) {
-		await db.execute({ sql: "UPDATE discourse_audio SET total_likes = MAX(0, total_likes - 1) WHERE id = ?", args: [audioId] });
-	}
-
-	const audioCount = await db.execute({ sql: "SELECT total_likes FROM discourse_audio WHERE id = ?", args: [audioId] });
-	return jsonResponse({
+	const [result, , audioCount] = await db.batch([
+		{
+			sql: "DELETE FROM discourse_audio_likes WHERE discourse_audio_id = ? AND liked_by_user_id = ?",
+			args: [audioId, userId],
+		},
+		{
+			sql: "UPDATE discourse_audio SET total_likes = (SELECT COUNT(*) FROM discourse_audio_likes WHERE discourse_audio_id = ?) WHERE id = ?",
+			args: [audioId, audioId],
+		},
+		{
+			sql: "SELECT total_likes FROM discourse_audio WHERE id = ?",
+			args: [audioId],
+		},
+	], "write");
+	return noStoreJsonResponse({
 		data: {
 			discourse_audio_id: audioId,
 			liked_by_user_id: userId,
@@ -932,35 +949,38 @@ async function likeDiscourse(
 	 * INSERT OR IGNORE makes this
 	 * endpoint idempotent.
 	 */
-	const likeResult = await db.execute({
-		sql: `
-            INSERT OR IGNORE INTO discourse_likes (
-        discourse_id,
-        liked_by_user_id
-      )
-      VALUES (?, ?)
-		`,
-		args: [
-			discourseId,
-			userId,
-		],
-	});
-	if (likeResult.rowsAffected) await db.execute({
-		sql: `UPDATE discourse SET total_likes = total_likes + 1 WHERE id = ?`,
-		args: [discourseId],
-	});
-
-	const countResult =
-		await db.execute({
+	const [, , countResult] = await db.batch([
+		{
 			sql: `
-                SELECT total_likes AS total
-                FROM discourse
-                WHERE id = ?
+				INSERT OR IGNORE INTO discourse_likes (
+					discourse_id,
+					liked_by_user_id
+				)
+				VALUES (?, ?)
+			`,
+			args: [discourseId, userId],
+		},
+		{
+			sql: `
+				UPDATE discourse
+				SET total_likes = (
+					SELECT COUNT(*) FROM discourse_likes WHERE discourse_id = ?
+				)
+				WHERE id = ?
+			`,
+			args: [discourseId, discourseId],
+		},
+		{
+			sql: `
+				SELECT total_likes AS total
+				FROM discourse
+				WHERE id = ?
 			`,
 			args: [discourseId],
-		});
+		},
+	], "write");
 
-	return jsonResponse({
+	return noStoreJsonResponse({
 		data: {
 			discourse_id:
 			discourseId,
@@ -1034,37 +1054,38 @@ async function likeDiscourseAudio(
 		);
 	}
 
-	const likeResult = await db.execute({
-		sql: `
-            INSERT OR IGNORE INTO discourse_audio_likes (
-        discourse_audio_id,
-        liked_by_user_id
-      )
-      VALUES (?, ?)
-		`,
-		args: [
-			audioId,
-			userId,
-		],
-	});
-	if (likeResult.rowsAffected) {
-		await db.execute({
-			sql: `UPDATE discourse_audio SET total_likes = total_likes + 1 WHERE id = ?`,
-			args: [audioId],
-		});
-	}
-
-	const countResult =
-		await db.execute({
+	const [, , countResult] = await db.batch([
+		{
 			sql: `
-                SELECT total_likes AS total
-                FROM discourse_audio
-                WHERE id = ?
+				INSERT OR IGNORE INTO discourse_audio_likes (
+					discourse_audio_id,
+					liked_by_user_id
+				)
+				VALUES (?, ?)
+			`,
+			args: [audioId, userId],
+		},
+		{
+			sql: `
+				UPDATE discourse_audio
+				SET total_likes = (
+					SELECT COUNT(*) FROM discourse_audio_likes WHERE discourse_audio_id = ?
+				)
+				WHERE id = ?
+			`,
+			args: [audioId, audioId],
+		},
+		{
+			sql: `
+				SELECT total_likes AS total
+				FROM discourse_audio
+				WHERE id = ?
 			`,
 			args: [audioId],
-		});
+		},
+	], "write");
 
-	return jsonResponse({
+	return noStoreJsonResponse({
 		data: {
 			discourse_audio_id:
 			audioId,

@@ -36,6 +36,7 @@ interface DiscourseApi {
     @GET("likes")
     suspend fun likes(
         @Query("user_id") userId: String,
+        @Query("_t") cacheBuster: Long = System.currentTimeMillis(),
         @Header("Cache-Control") cacheControl: String = "no-cache, no-store"
     ): UserLikesResponse
 

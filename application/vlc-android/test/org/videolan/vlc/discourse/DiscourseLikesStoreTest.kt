@@ -108,19 +108,20 @@ class DiscourseLikesStoreTest {
         assertTrue(store.state.value.liked(target))
         assertEquals(8, store.state.value.counts[target])
         assertEquals(emptySet<String>(), settings.getStringSet(DiscourseLikesStore.AUDIOS, emptySet()))
-        assertNull(store.like("audio", true, 7) { error("Duplicate request") })
+        assertEquals(DiscourseLikesStore.MutationResult.Ignored, store.like("audio", true, 7) { error("Duplicate request") })
         response.complete(LikeData(discourseAudioId = "audio", likedByUserId = "user", liked = true, totalLikes = 12))
         pending.await()
         assertEquals(setOf("audio"), settings.getStringSet(DiscourseLikesStore.AUDIOS, emptySet()))
         assertEquals(12, store.state.value.counts[target])
+        assertEquals(12, DiscourseLikesStore(settings) { now }.state.value.counts[target])
         assertTrue(store.state.value.discourseIds.isEmpty())
         assertTrue(store.state.value.pending.isEmpty())
         assertEquals(fetchedAt, settings.getLong(DiscourseLikesStore.FETCHED_AT, -1))
-        assertNull(store.like("audio", true, 7) { error("Already liked") })
+        assertEquals(DiscourseLikesStore.MutationResult.Ignored, store.like("audio", true, 7) { error("Already liked") })
     }
 
     @Test
-    fun failedAndCancelledLikesRollBackAndCanBeRetried() = runBlocking {
+    fun failedLikesRollBackAndCallerCancellationDoesNotCancelInFlightLike() = runBlocking {
         val target = DiscourseLikesStore.Target("discourse", false)
         try {
             store.like("discourse", false, 7) { throw IOException("offline") }
@@ -129,17 +130,17 @@ class DiscourseLikesStoreTest {
         assertFalse(store.state.value.liked(target))
         assertNull(store.state.value.counts[target])
         assertFalse(settings.contains(DiscourseLikesStore.FETCHED_AT))
+        val response = CompletableDeferred<LikeData>()
         val waiting = async(start = CoroutineStart.UNDISPATCHED) {
-            store.like("discourse", false, 7) { CompletableDeferred<LikeData>().await() }
+            store.like("discourse", false, 7) { response.await() }
         }
         assertTrue(store.state.value.liked(target))
         waiting.cancel()
+        response.complete(LikeData(discourseId = "discourse", likedByUserId = "user", liked = true, totalLikes = 8))
         waiting.join()
-        assertFalse(store.state.value.liked(target))
-        store.like("discourse", false, 7) {
-            LikeData(discourseId = "discourse", likedByUserId = "user", liked = true, totalLikes = 8)
-        }
         assertTrue(store.state.value.liked(target))
+        assertEquals(8, store.state.value.counts[target])
+        assertTrue(store.state.value.pending.isEmpty())
     }
 
     @Test
@@ -190,15 +191,15 @@ class DiscourseLikesStoreTest {
         assertFalse(store.state.value.liked(target))
         assertEquals(0, store.state.value.counts[target])
         assertEquals(setOf("audio"), settings.getStringSet(DiscourseLikesStore.AUDIOS, emptySet()))
-        assertNull(store.like("audio", true, 0) { error("Tap while unlike is pending") })
-        assertNull(store.unlike("audio", true, 1) { error("Duplicate unlike") })
+        assertEquals(DiscourseLikesStore.MutationResult.Ignored, store.like("audio", true, 0) { error("Tap while unlike is pending") })
+        assertEquals(DiscourseLikesStore.MutationResult.Ignored, store.unlike("audio", true, 1) { error("Duplicate unlike") })
         now++
         response.complete(UnlikeData(discourseAudioId = "audio", likedByUserId = "user",
             unliked = false, totalLikes = 0))
         pending.await()
         assertNull(store.state.value.counts[DiscourseLikesStore.Target("parent", false)])
         assertEquals(setOf("parent"), store.state.value.discourseIds)
-        assertTrue(DiscourseLikesStore(settings).state.value.audioIds.isEmpty())
+        assertTrue(DiscourseLikesStore(settings) { now }.state.value.audioIds.isEmpty())
         assertEquals(fetchedAt, settings.getLong(DiscourseLikesStore.FETCHED_AT, -1))
         store.like("audio", true, 0) {
             LikeData(discourseAudioId = "audio", likedByUserId = "user", liked = true, totalLikes = 1)
@@ -208,7 +209,7 @@ class DiscourseLikesStoreTest {
     }
 
     @Test
-    fun failedAndCancelledUnlikesRestoreConfirmedStateAndCount() = runBlocking {
+    fun failedUnlikesRestoreConfirmedStateAndStaleRefreshCannotResurrectRecentUnlike() = runBlocking {
         store.like("discourse", false, 3) {
             LikeData(discourseId = "discourse", likedByUserId = "user", liked = true, totalLikes = 4)
         }
@@ -219,14 +220,14 @@ class DiscourseLikesStoreTest {
         } catch (_: IOException) { }
         assertTrue(store.state.value.liked(target))
         assertEquals(4, store.state.value.counts[target])
-        val waiting = async(start = CoroutineStart.UNDISPATCHED) {
-            store.unlike("discourse", false, 4) { CompletableDeferred<UnlikeData>().await() }
+        store.unlike("discourse", false, 4) {
+            UnlikeData(discourseId = "discourse", likedByUserId = "user", unliked = true, totalLikes = 3)
         }
         assertFalse(store.state.value.liked(target))
-        waiting.cancel()
-        waiting.join()
-        assertTrue(store.state.value.liked(target))
-        assertEquals(4, store.state.value.counts[target])
+        assertEquals(3, store.state.value.counts[target])
+        // Even if a stale GET /likes returns "discourse" within the recent mutation window, it stays unliked.
+        store.refresh { UserLikesResponse(setOf("discourse"), emptySet()) }
+        assertFalse(store.state.value.liked(target))
         assertTrue(store.state.value.pending.isEmpty())
     }
 

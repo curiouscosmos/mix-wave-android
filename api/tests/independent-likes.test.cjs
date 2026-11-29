@@ -35,13 +35,21 @@ const db = {
     },
     async batch(commands) { return Promise.all(commands.map(command => this.execute(command))); }
 };
-const code = handler('deleteUserLike', '\nconst parsePage') +
+const code = handler('getUserLikes', '\nasync function deleteUserLike') +
+    handler('deleteUserLike', '\nconst parsePage') +
     handler('likeDiscourse', '/**\n * PUT /discourse-audios') +
     handler('likeDiscourseAudio', '/**\n * Router');
 const handlers = vm.runInNewContext(stripTypeScriptTypes(code) +
-    '\n({ deleteUserLike, likeDiscourse, likeDiscourseAudio })', {
+    '\n({ getUserLikes, deleteUserLike, likeDiscourse, likeDiscourseAudio })', {
     db, URL, Request, Response,
-    jsonResponse: (value, status = 200) => Response.json(value, { status })
+    jsonResponse: (value, status = 200) => Response.json(value, { status }),
+    noStoreJsonResponse: (value, status = 200) => Response.json(value, {
+        status,
+        headers: {
+            'cache-control': 'no-store, no-cache, must-revalidate',
+            pragma: 'no-cache',
+        }
+    })
 });
 const count = table => Number(sqlite.prepare(`SELECT total_likes FROM ${table}`).get().total_likes);
 const request = () => new Request('https://example.test/like', {
@@ -50,12 +58,17 @@ const request = () => new Request('https://example.test/like', {
 
 (async () => {
     let response = await handlers.likeDiscourseAudio('audio', request());
+    assert.equal(response.headers.get('cache-control'), 'no-store, no-cache, must-revalidate');
     assert.equal((await response.json()).data.total_likes, 1);
     assert.equal(count('discourse'), 5, 'Audio like must not change discourse count');
     await handlers.likeDiscourseAudio('audio', request());
     assert.equal(count('discourse_audio'), 1, 'Repeated audio like is idempotent');
     assert.equal(count('discourse'), 5);
+    response = await handlers.getUserLikes(new URL('https://example.test/likes?user_id=user'));
+    assert.equal(response.headers.get('cache-control'), 'no-store, no-cache, must-revalidate');
+    assert.deepEqual(await response.json(), { discourse: [], discourse_audio: ['audio'] });
     response = await handlers.deleteUserLike(new URL('https://example.test/likes?user_id=user&discourse_audio_id=audio'));
+    assert.equal(response.headers.get('cache-control'), 'no-store, no-cache, must-revalidate');
     const data = (await response.json()).data;
     assert.equal(data.total_likes, 0);
     assert.equal(data.unliked, true);
@@ -64,8 +77,10 @@ const request = () => new Request('https://example.test/like', {
     response = await handlers.deleteUserLike(new URL('https://example.test/likes?user_id=user&discourse_audio_id=audio'));
     assert.equal((await response.json()).data.unliked, false);
     assert.equal(count('discourse'), 5);
+    // Even if total_likes previously drifted, atomic COUNT(*) self-heals on like/unlike.
+    sqlite.exec("UPDATE discourse SET total_likes = 99");
     await handlers.likeDiscourse('parent', request());
-    assert.equal(count('discourse'), 6);
+    assert.equal(count('discourse'), 6, 'Discourse like must self-heal drifted total_likes from COUNT(*)');
     assert.equal(count('discourse_audio'), 0, 'Discourse like must not change audio count');
     await handlers.deleteUserLike(new URL('https://example.test/likes?user_id=user&discourse_id=parent'));
     assert.equal(count('discourse'), 5);
@@ -78,5 +93,5 @@ const request = () => new Request('https://example.test/like', {
     assert.equal(count('discourse'), 5, 'Repair is idempotent');
     assert.equal(count('discourse_audio'), 0, 'Repair preserves audio totals');
     sqlite.close();
-    console.log('Independent likes: like, unlike, repeat requests, and both entity counts passed.');
+    console.log('Independent likes: like, unlike, repeat requests, no-store headers, and atomic counts passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

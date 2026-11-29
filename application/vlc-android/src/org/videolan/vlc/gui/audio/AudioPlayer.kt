@@ -460,13 +460,20 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
                 button.isEnabled = false
                 viewLifecycleOwner.lifecycleScope.launch {
                     try {
-                        val repository = org.videolan.vlc.discourse.DiscourseRepository(requireContext())
+                        val repository = discourseRepository
+                        val target = org.videolan.vlc.discourse.DiscourseLikesStore.Target(ids.audioId, true)
                         val audio = media.discourseAudioSnapshot()
                             ?: repository.recentlyPlayedAudios.firstOrNull { it.id == ids.audioId }
-                        repository.toggleDiscourseAudioLike(ids.audioId, audio?.totalLikes ?: 0, audio)
+                        val baseCount = repository.likes.value.counts[target]
+                            ?: audio?.totalLikes
+                            ?: 0
+                        val result = repository.toggleDiscourseAudioLike(ids.audioId, baseCount, audio)
+                        if (result == org.videolan.vlc.discourse.DiscourseRepository.LikeToggleResult.FAILED) {
+                            activity?.let { UiTools.snacker(it, R.string.discourse_like_failed) }
+                        }
                     } catch (error: Exception) {
                         if (error is kotlinx.coroutines.CancellationException) throw error
-                        UiTools.snacker(requireActivity(), R.string.player_action_failed)
+                        activity?.let { UiTools.snacker(it, R.string.discourse_like_failed) }
                     } finally {
                         updatePlayerActions()
                     }

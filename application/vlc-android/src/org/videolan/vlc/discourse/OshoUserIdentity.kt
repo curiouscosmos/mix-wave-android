@@ -18,35 +18,53 @@ private const val LEGACY_USER_ID = "osho_api_user_id"
 /** Durable anonymous identity for the Osho API. */
 object OshoUserIdentity {
     private val lock = Any()
+    @Volatile
+    private var cachedUserId: String? = null
 
-    fun ensure(context: Context): String = synchronized(lock) {
-        val appContext = context.applicationContext
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR2) {
-            return@synchronized UUID.nameUUIDFromBytes(
-                "${appContext.packageName}:${AndroidSettings.Secure.getString(appContext.contentResolver, AndroidSettings.Secure.ANDROID_ID)}"
-                    .toByteArray()
-            ).toString()
-        }
-
-        val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-        val storedAlias = keyStore.aliases().let { aliases ->
-            var result: String? = null
-            while (aliases.hasMoreElements()) {
-                val alias = aliases.nextElement()
-                if (alias.startsWith(ALIAS_PREFIX)) {
-                    result = alias
-                    break
+    fun ensure(context: Context): String {
+        cachedUserId?.let { return it }
+        return synchronized(lock) {
+            cachedUserId?.let { return@synchronized it }
+            val appContext = context.applicationContext
+            val resolved = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR2) {
+                UUID.nameUUIDFromBytes(
+                    "${appContext.packageName}:${AndroidSettings.Secure.getString(appContext.contentResolver, AndroidSettings.Secure.ANDROID_ID)}"
+                        .toByteArray()
+                ).toString()
+            } else {
+                val settings = Settings.getInstance(appContext)
+                val legacyId = settings.getString(LEGACY_USER_ID, null)?.takeIf(::isUuid)
+                val keyStore = runCatching {
+                    KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+                }.getOrNull()
+                val storedAlias = runCatching {
+                    keyStore?.aliases()?.let { aliases ->
+                        var result: String? = null
+                        while (aliases.hasMoreElements()) {
+                            val alias = aliases.nextElement()
+                            if (alias.startsWith(ALIAS_PREFIX)) {
+                                result = alias
+                                break
+                            }
+                        }
+                        result
+                    }
+                }.getOrNull()
+                val userId = storedAlias?.removePrefix(ALIAS_PREFIX)?.takeIf(::isUuid)
+                    ?: legacyId
+                    ?: UUID.randomUUID().toString()
+                val alias = ALIAS_PREFIX + userId
+                if (keyStore != null && (storedAlias != alias || runCatching { !keyStore.containsAlias(alias) }.getOrDefault(false))) {
+                    runCatching { createKey(appContext, alias) }
                 }
+                if (legacyId != userId) {
+                    settings.edit().putString(LEGACY_USER_ID, userId).apply()
+                }
+                userId
             }
-            result
+            cachedUserId = resolved
+            resolved
         }
-        val userId = storedAlias?.removePrefix(ALIAS_PREFIX)?.takeIf(::isUuid)
-            ?: Settings.getInstance(appContext).getString(LEGACY_USER_ID, null)?.takeIf(::isUuid)
-            ?: UUID.randomUUID().toString()
-        val alias = ALIAS_PREFIX + userId
-        if (storedAlias != alias || !keyStore.containsAlias(alias)) createKey(appContext, alias)
-        Settings.getInstance(appContext).edit().putString(LEGACY_USER_ID, userId).apply()
-        userId
     }
 
     private fun createKey(context: Context, alias: String) {

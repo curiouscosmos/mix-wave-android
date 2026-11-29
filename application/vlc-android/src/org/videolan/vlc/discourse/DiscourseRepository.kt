@@ -4,6 +4,7 @@ import android.content.Context
 import android.widget.Toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.videolan.tools.ErrorReporter
 import org.videolan.vlc.R
@@ -58,7 +59,9 @@ class DiscourseRepository(
         forceRefresh: Boolean = false
     ) = fetch {
         api.discourses(page, search.cleanQuery(), isAudioCleaned, language.cleanQuery(),
-            sort.cleanQuery(), cacheControl(forceRefresh))
+            sort.cleanQuery(), cacheControl(forceRefresh)).also {
+            if (forceRefresh) likesStore.recordServerCounts(discourses = it.data)
+        }
     }
 
     suspend fun getDiscourseCategories(forceRefresh: Boolean = false) = fetch {
@@ -66,7 +69,11 @@ class DiscourseRepository(
     }
 
     suspend fun getDiscoursesByCategory(categoryId: String, page: Int, forceRefresh: Boolean = false) =
-        fetch { api.discoursesByCategory(categoryId, page, cacheControl(forceRefresh)) }
+        fetch {
+            api.discoursesByCategory(categoryId, page, cacheControl(forceRefresh)).also {
+                if (forceRefresh) likesStore.recordServerCounts(discourses = it.data)
+            }
+        }
 
     val catalogueLanguage: String?
         get() = settings.getString(KEY_CATALOGUE_LANGUAGE, null)
@@ -85,10 +92,18 @@ class DiscourseRepository(
         discourseName: String? = null,
         language: String? = null,
         forceRefresh: Boolean = false
-    ) = fetch { api.discourseAudios(page, search.cleanQuery(), discourseName.cleanQuery(), language.cleanQuery(), cacheControl(forceRefresh)) }
+    ) = fetch {
+        api.discourseAudios(page, search.cleanQuery(), discourseName.cleanQuery(), language.cleanQuery(), cacheControl(forceRefresh)).also {
+            if (forceRefresh) likesStore.recordServerCounts(audios = it.data)
+        }
+    }
 
     suspend fun getDiscourseAudios(discourseId: String, forceRefresh: Boolean = false) =
-        fetch { api.discourseAudios(discourseId, cacheControl(forceRefresh)) }
+        fetch {
+            api.discourseAudios(discourseId, cacheControl(forceRefresh)).also {
+                if (forceRefresh) likesStore.recordServerCounts(audios = it.data)
+            }
+        }
 
     /**
      * Resolves a discourse from its ID for deep links. The API has no fetch-by-ID route, so the
@@ -112,70 +127,125 @@ class DiscourseRepository(
             )
     }
 
+    enum class LikeToggleResult { SUCCESS, IGNORED, FAILED }
+
     suspend fun getWeeklyDiscourseStats(forceRefresh: Boolean = false): List<Discourse> =
         getWeeklyStats(KEY_STATS_DISCOURSES, statsDiscoursesAdapter, forceRefresh) {
-            api.discourseStats(cacheControl = cacheControl(forceRefresh)).data
+            api.discourseStats(cacheControl = cacheControl(forceRefresh)).data.also {
+                if (forceRefresh) likesStore.recordServerCounts(discourses = it)
+            }
         }
 
     suspend fun getWeeklyAudioStats(forceRefresh: Boolean = false): List<DiscourseAudio> =
         getWeeklyStats(KEY_STATS_AUDIOS, statsAudiosAdapter, forceRefresh) {
-            api.discourseAudioStats(cacheControl = cacheControl(forceRefresh)).data
+            api.discourseAudioStats(cacheControl = cacheControl(forceRefresh)).data.also {
+                if (forceRefresh) likesStore.recordServerCounts(audios = it)
+            }
         }
 
     suspend fun likeDiscourse(id: String, totalLikes: Int = 0): LikeData? =
         safely(null) {
-            likesStore.like(id, audio = false, totalLikes = totalLikes) { api.likeDiscourse(id, LikeRequest(userId)).data }
-            .also { it?.let { result -> updateCachedLikeCounts(discourseId = id, discourseCount = result.totalLikes) } }
+            when (val result = likesStore.like(id, audio = false, totalLikes = totalLikes) { api.likeDiscourse(id, LikeRequest(userId)).data }) {
+                is DiscourseLikesStore.MutationResult.Success -> result.data.also {
+                    updateCachedLikeCounts(discourseId = id, discourseCount = it.totalLikes)
+                }
+                DiscourseLikesStore.MutationResult.Ignored -> null
+            }
         }
 
     suspend fun likeDiscourseAudio(id: String, totalLikes: Int = 0): LikeData? =
         safely(null) {
-            likesStore.like(id, audio = true, totalLikes = totalLikes) { api.likeDiscourseAudio(id, LikeRequest(userId)).data }
-            .also { it?.let { result -> updateCachedLikeCounts(audioId = id, audioCount = result.totalLikes) } }
+            when (val result = likesStore.like(id, audio = true, totalLikes = totalLikes) { api.likeDiscourseAudio(id, LikeRequest(userId)).data }) {
+                is DiscourseLikesStore.MutationResult.Success -> result.data.also {
+                    updateCachedLikeCounts(audioId = id, audioCount = it.totalLikes)
+                }
+                DiscourseLikesStore.MutationResult.Ignored -> null
+            }
         }
 
     suspend fun unlikeDiscourse(id: String, totalLikes: Int = 0): UnlikeData? =
         safely(null) {
-            likesStore.unlike(id, audio = false, totalLikes = totalLikes) { api.unlike(userId, discourseId = id).data }
-            .also { it?.let { result -> updateCachedLikeCounts(discourseId = id, discourseCount = result.totalLikes) } }
+            when (val result = likesStore.unlike(id, audio = false, totalLikes = totalLikes) { api.unlike(userId, discourseId = id).data }) {
+                is DiscourseLikesStore.MutationResult.Success -> result.data.also {
+                    updateCachedLikeCounts(discourseId = id, discourseCount = it.totalLikes)
+                }
+                DiscourseLikesStore.MutationResult.Ignored -> null
+            }
         }
 
     suspend fun unlikeDiscourseAudio(id: String, totalLikes: Int = 0): UnlikeData? =
         safely(null) {
-            likesStore.unlike(id, audio = true, totalLikes = totalLikes) {
-                api.unlike(userId, audioId = id).data
-            }.also { it?.let { result ->
-                updateCachedLikeCounts(audioId = id, audioCount = result.totalLikes)
-            } }
+            when (val result = likesStore.unlike(id, audio = true, totalLikes = totalLikes) { api.unlike(userId, audioId = id).data }) {
+                is DiscourseLikesStore.MutationResult.Success -> result.data.also {
+                    updateCachedLikeCounts(audioId = id, audioCount = it.totalLikes)
+                }
+                DiscourseLikesStore.MutationResult.Ignored -> null
+            }
         }
 
-    suspend fun toggleDiscourseLike(id: String, totalLikes: Int = 0, discourse: Discourse? = null): Boolean {
-        return if (id in likedDiscourses) {
-            val succeeded = unlikeDiscourse(id, totalLikes) != null
-            if (succeeded) favouritesStore.removeDiscourse(id)
-            succeeded
-        } else {
-            val result = likeDiscourse(id, totalLikes)
-            if (result != null && discourse != null) {
-                favouritesStore.addDiscourse(discourse.copy(totalLikes = result.totalLikes))
+    suspend fun toggleDiscourseLike(id: String, totalLikes: Int = 0, discourse: Discourse? = null): LikeToggleResult =
+        withContext(NonCancellable) {
+            try {
+                if (id in likedDiscourses) {
+                    when (val result = likesStore.unlike(id, audio = false, totalLikes = totalLikes) { api.unlike(userId, discourseId = id).data }) {
+                        is DiscourseLikesStore.MutationResult.Success -> {
+                            updateCachedLikeCounts(discourseId = id, discourseCount = result.data.totalLikes)
+                            favouritesStore.removeDiscourse(id)
+                            LikeToggleResult.SUCCESS
+                        }
+                        DiscourseLikesStore.MutationResult.Ignored -> LikeToggleResult.IGNORED
+                    }
+                } else {
+                    when (val result = likesStore.like(id, audio = false, totalLikes = totalLikes) { api.likeDiscourse(id, LikeRequest(userId)).data }) {
+                        is DiscourseLikesStore.MutationResult.Success -> {
+                            updateCachedLikeCounts(discourseId = id, discourseCount = result.data.totalLikes)
+                            if (discourse != null) {
+                                favouritesStore.addDiscourse(discourse.copy(totalLikes = result.data.totalLikes))
+                            }
+                            LikeToggleResult.SUCCESS
+                        }
+                        DiscourseLikesStore.MutationResult.Ignored -> LikeToggleResult.IGNORED
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                ErrorReporter.error("DiscourseRepository", "API request failed", error)
+                LikeToggleResult.FAILED
             }
-            result != null
         }
-    }
 
-    suspend fun toggleDiscourseAudioLike(id: String, totalLikes: Int = 0, audio: DiscourseAudio? = null): Boolean {
-        return if (id in likedAudios) {
-            val succeeded = unlikeDiscourseAudio(id, totalLikes) != null
-            if (succeeded) favouritesStore.removeTrack(id)
-            succeeded
-        } else {
-            val result = likeDiscourseAudio(id, totalLikes)
-            if (result != null && audio != null) {
-                favouritesStore.addTrack(audio.copy(totalLikes = result.totalLikes))
+    suspend fun toggleDiscourseAudioLike(id: String, totalLikes: Int = 0, audio: DiscourseAudio? = null): LikeToggleResult =
+        withContext(NonCancellable) {
+            try {
+                if (id in likedAudios) {
+                    when (val result = likesStore.unlike(id, audio = true, totalLikes = totalLikes) { api.unlike(userId, audioId = id).data }) {
+                        is DiscourseLikesStore.MutationResult.Success -> {
+                            updateCachedLikeCounts(audioId = id, audioCount = result.data.totalLikes)
+                            favouritesStore.removeTrack(id)
+                            LikeToggleResult.SUCCESS
+                        }
+                        DiscourseLikesStore.MutationResult.Ignored -> LikeToggleResult.IGNORED
+                    }
+                } else {
+                    when (val result = likesStore.like(id, audio = true, totalLikes = totalLikes) { api.likeDiscourseAudio(id, LikeRequest(userId)).data }) {
+                        is DiscourseLikesStore.MutationResult.Success -> {
+                            updateCachedLikeCounts(audioId = id, audioCount = result.data.totalLikes)
+                            if (audio != null) {
+                                favouritesStore.addTrack(audio.copy(totalLikes = result.data.totalLikes))
+                            }
+                            LikeToggleResult.SUCCESS
+                        }
+                        DiscourseLikesStore.MutationResult.Ignored -> LikeToggleResult.IGNORED
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                ErrorReporter.error("DiscourseRepository", "API request failed", error)
+                LikeToggleResult.FAILED
             }
-            result != null
         }
-    }
 
     private fun updateCachedLikeCounts(
         discourseId: String? = null, discourseCount: Int? = null, audioId: String? = null, audioCount: Int? = null

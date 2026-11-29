@@ -23,6 +23,7 @@ class DiscourseLikesRepositoryTest {
         every { editor.putString(any(), any()) } answers { values[firstArg()] = secondArg<String>(); editor }
         every { editor.putStringSet(any(), any()) } answers { values[firstArg()] = secondArg<Set<String>>().toSet(); editor }
         every { editor.apply() } returns Unit
+        every { editor.commit() } returns true
         settings = mockk {
             every { edit() } returns editor
             every { contains(any()) } answers { values.containsKey(firstArg<String>()) }
@@ -63,7 +64,7 @@ class DiscourseLikesRepositoryTest {
         coEvery { api.unlike("user", null, "audio") } returns UnlikeResponse(
             UnlikeData(discourseAudioId = "audio", likedByUserId = "user", unliked = true,
                 totalLikes = 0))
-        repository.toggleDiscourseAudioLike("audio", 1)
+        assertEquals(DiscourseRepository.LikeToggleResult.SUCCESS, repository.toggleDiscourseAudioLike("audio", 1))
         coVerify(exactly = 1) { api.unlike("user", null, "audio") }
         assertEquals(listOf("other-audio", "audio"), repository.recentlyPlayedAudios.map { it.id })
         assertEquals(0, repository.recentlyPlayedAudios.last().totalLikes)
@@ -89,10 +90,10 @@ class DiscourseLikesRepositoryTest {
             UnlikeData(discourseId = "parent", likedByUserId = "user", unliked = false, totalLikes = 4))
         coEvery { api.likeDiscourse("parent", LikeRequest("user")) } returns LikeResponse(
             LikeData(discourseId = "parent", likedByUserId = "user", liked = true, totalLikes = 5))
-        repository.toggleDiscourseLike("parent", 5)
+        assertEquals(DiscourseRepository.LikeToggleResult.SUCCESS, repository.toggleDiscourseLike("parent", 5))
         assertFalse("parent" in repository.likedDiscourses)
         assertEquals(4, repository.recentlyPlayedDiscourses.last().totalLikes)
-        repository.toggleDiscourseLike("parent", 4)
+        assertEquals(DiscourseRepository.LikeToggleResult.SUCCESS, repository.toggleDiscourseLike("parent", 4))
         assertTrue("parent" in repository.likedDiscourses)
         assertEquals(5, repository.recentlyPlayedDiscourses.last().totalLikes)
         coVerify(exactly = 1) { api.unlike("user", "parent", null) }
