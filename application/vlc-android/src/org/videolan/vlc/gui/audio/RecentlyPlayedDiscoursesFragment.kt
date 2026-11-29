@@ -305,7 +305,8 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
             }
             if (row.kind == 3) {
                 val list = card.findViewById<RecyclerView>(R.id.home_horizontal_list)
-                holder.key?.let { horizontalStates[it] = list.layoutManager?.onSaveInstanceState() }
+                val previousKey = holder.key
+                previousKey?.let { horizontalStates[it] = list.layoutManager?.onSaveInstanceState() }
                 holder.key = row.key
                 val padding = if (row.children.firstOrNull()?.kind == 1) dp(10) else 0
                 list.setPadding(padding, 0, padding, 0)
@@ -313,7 +314,7 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
                 if ((list.adapter as? HomeAdapter)?.horizontalCardWidthDp != width) {
                     list.adapter = HomeAdapter(width)
                 }
-                bindHorizontalDots(card, list, row.children.size)
+                bindHorizontalDots(card, list, row.children.size, preservePosition = previousKey == row.key)
                 (list.adapter as HomeAdapter).submitList(row.children) {
                     list.layoutManager?.onRestoreInstanceState(horizontalStates[row.key])
                     list.post { updateHorizontalDots(list) }
@@ -373,7 +374,7 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
     private fun dp(value: Int) = dp(value.toFloat())
     private fun dp(value: Float) = (value * resources.displayMetrics.density).toInt()
 
-    private fun bindHorizontalDots(container: View, list: RecyclerView, count: Int) {
+    private fun bindHorizontalDots(container: View, list: RecyclerView, count: Int, preservePosition: Boolean) {
         val dots = container.findViewById<LinearLayout>(R.id.home_horizontal_dots) ?: return
         dots.isVisible = count > 1
         if (count <= 1) {
@@ -398,24 +399,35 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
                 dots.addView(dot)
             }
         }
-        updateHorizontalDots(list)
+        val initialActive = if (preservePosition && list.childCount > 0 && list.width > 0 && list.adapter?.itemCount == count) {
+            activeHorizontalIndex(list, count)
+        } else 0
+        applyHorizontalDotSelection(dots, initialActive)
     }
 
     private fun updateHorizontalDots(list: RecyclerView) {
         val dots = (list.parent as? View)?.findViewById<LinearLayout>(R.id.home_horizontal_dots) ?: return
         val count = list.adapter?.itemCount ?: 0
+        if (count == 0 && dots.childCount > 1) return
         dots.isVisible = count > 1
         if (count <= 1 || dots.childCount != count) return
-        val active = activeHorizontalIndex(list, count)
-        if (dots.tag == active) return
-        dots.tag = active
+        if (list.childCount == 0 || list.width == 0) return
+        applyHorizontalDotSelection(dots, activeHorizontalIndex(list, count))
+    }
+
+    private fun applyHorizontalDotSelection(dots: LinearLayout, active: Int) {
+        val count = dots.childCount
+        if (count <= 1) return
+        val target = active.coerceIn(0, count - 1)
+        if (dots.tag == target) return
+        dots.tag = target
         val activeWidth = dp(16)
         val inactiveWidth = dp(6)
         val height = dp(6)
         val margin = dp(3)
         for (i in 0 until count) {
             val dot = dots.getChildAt(i)
-            val isActive = i == active
+            val isActive = i == target
             dot.setBackgroundResource(if (isActive) R.drawable.home_slider_dot_active else R.drawable.home_slider_dot_inactive)
             dot.alpha = if (isActive) 1f else 0.35f
             val params = dot.layoutParams as LinearLayout.LayoutParams
