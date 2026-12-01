@@ -7,7 +7,9 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
 import java.time.LocalDate
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import org.videolan.medialibrary.interfaces.media.MediaWrapper
 import org.videolan.tools.PLAYBACK_HISTORY
 import org.videolan.tools.Settings
@@ -87,17 +89,28 @@ class HomeViewModel @JvmOverloads constructor(
                 supervisorScope {
                     launch {
                         try {
-                            val result = discourseLoader?.invoke(force) ?: withContext(Dispatchers.IO) { repository.getWeeklyDiscourseStats(force) }
-                            if (weeklyDiscourses.value != result) weeklyDiscourses.value = result
+                            if (discourseLoader != null) {
+                                val result = discourseLoader.invoke(force)
+                                if (weeklyDiscourses.value != result) weeklyDiscourses.value = result
+                            } else {
+                                repository.getWeeklyDiscourseStatsSwr(force).flowOn(Dispatchers.IO).collect { result ->
+                                    if (weeklyDiscourses.value != result) weeklyDiscourses.value = result
+                                }
+                            }
                         } catch (cancel: CancellationException) { throw cancel }
                         catch (_: Exception) { /* Keep the visible section when a refresh fails. */ }
                     }
                     launch {
                         try {
-                            val result = audioLoader?.invoke(force) ?: withContext(Dispatchers.IO) {
-                                repository.getWeeklyAudioStats(force).also { playback.register(it) }
+                            if (audioLoader != null) {
+                                val result = audioLoader.invoke(force)
+                                if (weeklyTracks.value != result) weeklyTracks.value = result
+                            } else {
+                                repository.getWeeklyAudioStatsSwr(force).flowOn(Dispatchers.IO).collect { result ->
+                                    withContext(Dispatchers.IO) { playback.register(result) }
+                                    if (weeklyTracks.value != result) weeklyTracks.value = result
+                                }
                             }
-                            if (weeklyTracks.value != result) weeklyTracks.value = result
                         } catch (cancel: CancellationException) { throw cancel }
                         catch (_: Exception) { /* Keep the visible section when a refresh fails. */ }
                     }

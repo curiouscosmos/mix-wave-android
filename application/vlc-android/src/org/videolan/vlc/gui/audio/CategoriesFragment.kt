@@ -175,8 +175,21 @@ class CategoriesFragment : Fragment(R.layout.categories_fragment) {
             status.isVisible = false
             if (!fromSwipe) progress.isVisible = allCategories.isEmpty()
             scope.launch {
-                val categories = try {
-                    repository.getDiscourseCategories(forceRefresh = fromSwipe).data
+                var emitted = false
+                try {
+                    repository.getDiscourseCategoriesSwr(forceRefresh = fromSwipe).collect { response ->
+                        val categories = response.data
+                        val animate = !fromSwipe && !emitted && allCategories.isEmpty()
+                        emitted = true
+                        progress.isVisible = false
+                        allCategories = categories
+                        subtitle.isVisible = categories.isNotEmpty()
+                        if (categories.isNotEmpty()) {
+                            subtitle.text = resources.getQuantityString(R.plurals.categories_topic_count, categories.size, categories.size)
+                        }
+                        surprise.isVisible = categories.size > 1
+                        renderCategories(filter.text?.toString().orEmpty(), animate = animate)
+                    }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
@@ -185,18 +198,10 @@ class CategoriesFragment : Fragment(R.layout.categories_fragment) {
                         status.isVisible = true
                         status.setOnClickListener { loadCategories() }
                     }
-                    return@launch
                 } finally {
                     progress.isVisible = false
                     swipe.isRefreshing = false
                 }
-                allCategories = categories
-                subtitle.isVisible = categories.isNotEmpty()
-                if (categories.isNotEmpty()) {
-                    subtitle.text = resources.getQuantityString(R.plurals.categories_topic_count, categories.size, categories.size)
-                }
-                surprise.isVisible = categories.size > 1
-                renderCategories(filter.text?.toString().orEmpty(), animate = !fromSwipe)
             }
         }
 

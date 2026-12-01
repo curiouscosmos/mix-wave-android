@@ -7,13 +7,17 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import org.videolan.vlc.discourse.Discourse
 import org.videolan.vlc.discourse.DiscourseRepository
 import org.videolan.vlc.discourse.PageResponse
 
 class SearchViewModel(
-    private val pageLoader: suspend (Int, String) -> PageResponse<Discourse>
+    private val pageLoader: suspend (Int, String) -> PageResponse<Discourse>,
+    private val pageStream: ((Int, String) -> Flow<PageResponse<Discourse>>)? = null
 ) : ViewModel() {
     sealed class State {
         object Idle : State()
@@ -47,14 +51,25 @@ class SearchViewModel(
     }
 
     fun loadMore() {
-        if (query.isEmpty() || nextPage > totalPages || results.size >= MAX_RESULTS || loadJob?.isActive == true) return
+        if (query.isEmpty() || nextPage > totalPages || results.size >= MAX_RESULTS) return
+        val pageToLoad = nextPage
+        val baseResults = results
+        val currentQuery = query
+        loadJob?.cancel()
         loadJob = viewModelScope.launch {
+            var incremented = false
             try {
-                val response = pageLoader(nextPage, query)
-                nextPage++
-                totalPages = response.meta.totalPages
-                results = (results + response.data).take(MAX_RESULTS)
-                mutableState.value = State.Results(query, results)
+                val stream = pageStream?.invoke(pageToLoad, currentQuery)
+                    ?: flow { emit(pageLoader(pageToLoad, currentQuery)) }
+                stream.collect { response ->
+                    if (!incremented) {
+                        nextPage = pageToLoad + 1
+                        incremented = true
+                    }
+                    totalPages = response.meta.totalPages
+                    results = (baseResults + response.data).take(MAX_RESULTS)
+                    mutableState.value = State.Results(currentQuery, results)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -65,16 +80,21 @@ class SearchViewModel(
 
     private suspend fun loadFirstPage(search: String) {
         mutableState.value = State.Loading
+        var emitted = false
         try {
-            val response = pageLoader(1, search)
-            nextPage = 2
-            totalPages = response.meta.totalPages
-            results = response.data.take(MAX_RESULTS)
-            mutableState.value = if (results.isEmpty()) State.Empty else State.Results(search, results)
+            val stream = pageStream?.invoke(1, search)
+                ?: flow { emit(pageLoader(1, search)) }
+            stream.collect { response ->
+                emitted = true
+                nextPage = 2
+                totalPages = response.meta.totalPages
+                results = response.data.take(MAX_RESULTS)
+                mutableState.value = if (results.isEmpty()) State.Empty else State.Results(search, results)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            mutableState.value = State.Error
+            if (!emitted) mutableState.value = State.Error
         }
     }
 
@@ -83,7 +103,10 @@ class SearchViewModel(
 
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             @Suppress("UNCHECKED_CAST")
-            return SearchViewModel { page, query -> repository.getDiscourses(page = page, search = query) } as T
+            return SearchViewModel(
+                pageLoader = { page, query -> repository.getDiscourses(page = page, search = query) },
+                pageStream = { page, query -> repository.getDiscoursesSwr(page = page, search = query) }
+            ) as T
         }
     }
 

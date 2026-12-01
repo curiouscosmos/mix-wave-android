@@ -27,6 +27,7 @@ import org.videolan.vlc.R
 import org.videolan.vlc.discourse.Discourse
 import org.videolan.vlc.discourse.DiscourseCategory
 import org.videolan.vlc.discourse.DiscourseRepository
+import kotlinx.coroutines.flow.map
 import org.videolan.vlc.viewmodels.DiscourseViewModel
 
 class CategoryDiscoursesActivity : AppCompatActivity() {
@@ -40,7 +41,9 @@ class CategoryDiscoursesActivity : AppCompatActivity() {
                     val repository = DiscourseRepository(applicationContext)
                     DiscourseViewModel(
                         pageLoader = { page, refresh, _, _ -> repository.getDiscoursesByCategory(categoryId, page, refresh) },
-                        trackLoader = { id, refresh -> repository.getDiscourseAudios(id, refresh).data }
+                        trackLoader = { id, refresh -> repository.getDiscourseAudios(id, refresh).data },
+                        pageStream = { page, refresh, _, _ -> repository.getDiscoursesByCategorySwr(categoryId, page, refresh) },
+                        trackStream = { id, refresh -> repository.getDiscourseAudiosSwr(id, refresh).map { it.data } }
                     )
                 }
             }

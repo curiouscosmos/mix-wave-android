@@ -138,7 +138,7 @@ internal class CacheResponseInterceptor : Interceptor {
         if (response.request.url.pathSegments.lastOrNull() == "likes")
             response.newBuilder().header("Cache-Control", "no-store").build()
         else if (response.request.method == "GET" && response.isSuccessful && !response.cacheControl.noStore)
-            response.newBuilder().header("Cache-Control", "public, max-age=$CACHE_SECONDS").build()
+            response.newBuilder().header("Cache-Control", "public, max-age=0").build()
         else response
     }
 }
@@ -146,7 +146,9 @@ internal class CacheResponseInterceptor : Interceptor {
 internal class StaleCacheInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        if (request.method != "GET" || request.url.pathSegments.lastOrNull() == "likes") return chain.proceed(request)
+        if (request.method != "GET" || request.url.pathSegments.lastOrNull() == "likes" || request.cacheControl.onlyIfCached) {
+            return chain.proceed(request)
+        }
         val response = try {
             chain.proceed(request)
         } catch (error: IOException) {
@@ -163,13 +165,13 @@ internal class StaleCacheInterceptor : Interceptor {
 
     private fun cached(chain: Interceptor.Chain, request: Request): Response? {
         val response = chain.proceed(
-            request.newBuilder().header("Cache-Control", "only-if-cached, max-stale=$MAX_STALE_SECONDS").build()
+            request.newBuilder().header("Cache-Control", CACHE_ONLY).build()
         )
         return if (response.code == 504) null.also { response.close() } else response
     }
 }
 
-private const val CACHE_SECONDS = 24 * 60 * 60
 private const val MAX_STALE_SECONDS = Int.MAX_VALUE
+internal const val CACHE_ONLY = "only-if-cached, max-stale=$MAX_STALE_SECONDS"
 internal const val FORCE_REFRESH = "no-cache"
 internal fun cacheControl(forceRefresh: Boolean) = if (forceRefresh) FORCE_REFRESH else null

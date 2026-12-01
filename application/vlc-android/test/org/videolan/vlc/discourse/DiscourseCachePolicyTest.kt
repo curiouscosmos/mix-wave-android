@@ -159,7 +159,7 @@ class DiscourseCachePolicyTest {
         val responseChain = mockk<Interceptor.Chain>()
         every { responseChain.request() } returns get
         every { responseChain.proceed(get) } returns response(get)
-        assertEquals("public, max-age=86400", CacheResponseInterceptor().intercept(responseChain).header("Cache-Control"))
+        assertEquals("public, max-age=0", CacheResponseInterceptor().intercept(responseChain).header("Cache-Control"))
 
         every { responseChain.request() } returns put
         every { responseChain.proceed(put) } returns response(put)
@@ -173,6 +173,20 @@ class DiscourseCachePolicyTest {
         every { fallbackChain.proceed(get) } throws IOException("offline")
         assertSame(stale, StaleCacheInterceptor().intercept(fallbackChain))
         assertEquals("only-if-cached, max-stale=2147483647", fallbackRequest.captured.header("Cache-Control"))
+    }
+
+    @Test
+    fun cacheOnlyReturnsStaleCacheImmediatelyAndMissesReturn504() = withServer { client, url, _ ->
+        val cacheOnly = Request.Builder().url(url).header("Cache-Control", CACHE_ONLY).build()
+        client.newCall(cacheOnly).execute().use { assertEquals(504, it.code) }
+
+        val fresh = Request.Builder().url(url).header("Cache-Control", FORCE_REFRESH).build()
+        client.newCall(fresh).execute().use { assertEquals("cached", it.body!!.string()) }
+
+        client.newCall(cacheOnly).execute().use {
+            assertEquals(200, it.code)
+            assertEquals("cached", it.body!!.string())
+        }
     }
 
     private fun response(request: Request) = Response.Builder()

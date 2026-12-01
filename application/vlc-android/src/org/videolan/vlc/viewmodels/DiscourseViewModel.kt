@@ -8,6 +8,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.videolan.vlc.discourse.Discourse
 import org.videolan.vlc.discourse.DiscourseAudio
@@ -20,7 +24,9 @@ class DiscourseViewModel(
     initialSort: String? = null,
     private val saveFilters: (String?, String?) -> Unit = { _, _ -> },
     private val saveRecentlyPlayed: (Discourse) -> Unit = {},
-    private val trackLoader: suspend (String, Boolean) -> List<DiscourseAudio>
+    private val trackLoader: suspend (String, Boolean) -> List<DiscourseAudio>,
+    private val pageStream: ((Int, Boolean, String?, String?) -> Flow<PageResponse<Discourse>>)? = null,
+    private val trackStream: ((String, Boolean) -> Flow<List<DiscourseAudio>>)? = null
 ) : ViewModel() {
     enum class LanguageFilter(val query: String?) { ALL(null), HINDI("hindi"), ENGLISH("english") }
     enum class SortFilter(val query: String?) { DEFAULT(null), MOST_LIKED("most_liked") }
@@ -53,35 +59,53 @@ class DiscourseViewModel(
 
     private fun load(refresh: Boolean, reset: Boolean = false) {
         val initialLoad = reset || mutableState.value is State.Idle || mutableState.value is State.Error
-        if ((!refresh && !initialLoad) || loadJob?.isActive == true) return
+        if (!refresh && !initialLoad) return
+        if (!refresh && loadJob?.isActive == true) return
+        loadJob?.cancel()
         loadJob = viewModelScope.launch {
             if (initialLoad) mutableState.value = State.Loading
+            var emitted = false
             try {
-                val response = pageLoader(1, refresh, languageFilter.query, sortFilter.query)
-                forceRefreshPages = refresh
-                nextPage = 2
-                totalPages = response.meta.totalPages
-                cachedCatalogue = State.Catalogue(response.data)
-                mutableState.value = cachedCatalogue
+                val stream = pageStream?.invoke(1, refresh, languageFilter.query, sortFilter.query)
+                    ?: flow { emit(pageLoader(1, refresh, languageFilter.query, sortFilter.query)) }
+                stream.collect { response ->
+                    emitted = true
+                    forceRefreshPages = refresh
+                    nextPage = 2
+                    totalPages = response.meta.totalPages
+                    cachedCatalogue = State.Catalogue(response.data)
+                    mutableState.value = cachedCatalogue
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                if (initialLoad) mutableState.value = State.Error
+                if (initialLoad && !emitted) mutableState.value = State.Error
             }
         }
     }
 
     fun loadMore() {
         val catalogue = cachedCatalogue ?: return
-        if (nextPage > totalPages || loadJob?.isActive == true) return
+        if (nextPage > totalPages || mutableLoadingMore.value == true) return
+        loadJob?.cancel()
+        val pageToLoad = nextPage
+        val baseItems = catalogue.discourses
         loadJob = viewModelScope.launch {
             mutableLoadingMore.value = true
+            var incremented = false
             try {
-                val response = pageLoader(nextPage, forceRefreshPages, languageFilter.query, sortFilter.query)
-                nextPage++
-                totalPages = response.meta.totalPages
-                cachedCatalogue = State.Catalogue(catalogue.discourses + response.data)
-                mutableState.value = cachedCatalogue
+                val stream = pageStream?.invoke(pageToLoad, forceRefreshPages, languageFilter.query, sortFilter.query)
+                    ?: flow { emit(pageLoader(pageToLoad, forceRefreshPages, languageFilter.query, sortFilter.query)) }
+                stream.collect { response ->
+                    if (!incremented) {
+                        nextPage = pageToLoad + 1
+                        incremented = true
+                        mutableLoadingMore.value = false
+                    }
+                    totalPages = response.meta.totalPages
+                    cachedCatalogue = State.Catalogue(baseItems + response.data)
+                    mutableState.value = cachedCatalogue
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -100,19 +124,26 @@ class DiscourseViewModel(
         loadJob?.cancel()
         loadJob = null
         cachedCatalogue = null
-        load(refresh = true, reset = true)
+        load(refresh = pageStream == null, reset = true)
     }
 
     fun select(discourse: Discourse, forceRefresh: Boolean = false) {
-        if (loadJob?.isActive == true) return
+        if (mutableState.value is State.Detail && loadJob?.isActive == true) return
+        loadJob?.cancel()
         loadJob = viewModelScope.launch {
             mutableState.value = State.Detail(discourse)
+            var emitted = false
             try {
-                mutableState.value = State.Detail(discourse, trackLoader(discourse.id, forceRefresh))
+                val stream = trackStream?.invoke(discourse.id, forceRefresh)
+                    ?: flow { emit(trackLoader(discourse.id, forceRefresh)) }
+                stream.collect { tracks ->
+                    emitted = true
+                    mutableState.value = State.Detail(discourse, tracks)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                mutableState.value = State.Detail(discourse, error = true)
+                if (!emitted) mutableState.value = State.Detail(discourse, error = true)
             }
         }
     }
@@ -145,7 +176,13 @@ class DiscourseViewModel(
                 repository.catalogueSort,
                 repository::saveCatalogueFilters,
                 repository::recordRecentlyPlayed,
-                { id, forceRefresh -> repository.getDiscourseAudios(id, forceRefresh).data }
+                { id, forceRefresh -> repository.getDiscourseAudios(id, forceRefresh).data },
+                pageStream = { page, forceRefresh, language, sort ->
+                    repository.getDiscoursesSwr(page = page, language = language, sort = sort, forceRefresh = forceRefresh)
+                },
+                trackStream = { id, forceRefresh ->
+                    repository.getDiscourseAudiosSwr(id, forceRefresh).map { it.data }
+                }
             ) as T
         }
     }

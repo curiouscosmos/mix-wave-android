@@ -5,6 +5,8 @@ import android.widget.Toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import org.videolan.tools.ErrorReporter
 import org.videolan.vlc.R
@@ -64,9 +66,36 @@ class DiscourseRepository(
         }
     }
 
+    fun getDiscoursesSwr(
+        page: Int = 1,
+        search: String? = null,
+        isAudioCleaned: Boolean? = null,
+        language: String? = null,
+        sort: String? = null,
+        forceRefresh: Boolean = false
+    ): Flow<PageResponse<Discourse>> = swr(
+        forceRefresh = forceRefresh,
+        cached = {
+            api.discourses(page, search.cleanQuery(), isAudioCleaned, language.cleanQuery(),
+                sort.cleanQuery(), CACHE_ONLY)
+        },
+        fresh = {
+            api.discourses(page, search.cleanQuery(), isAudioCleaned, language.cleanQuery(),
+                sort.cleanQuery(), FORCE_REFRESH).also {
+                likesStore.recordServerCounts(discourses = it.data)
+            }
+        }
+    )
+
     suspend fun getDiscourseCategories(forceRefresh: Boolean = false) = fetch {
         api.discourseCategories(cacheControl(forceRefresh))
     }
+
+    fun getDiscourseCategoriesSwr(forceRefresh: Boolean = false): Flow<DiscourseCategoriesResponse> = swr(
+        forceRefresh = forceRefresh,
+        cached = { api.discourseCategories(CACHE_ONLY) },
+        fresh = { api.discourseCategories(FORCE_REFRESH) }
+    )
 
     suspend fun getDiscoursesByCategory(categoryId: String, page: Int, forceRefresh: Boolean = false) =
         fetch {
@@ -74,6 +103,16 @@ class DiscourseRepository(
                 if (forceRefresh) likesStore.recordServerCounts(discourses = it.data)
             }
         }
+
+    fun getDiscoursesByCategorySwr(categoryId: String, page: Int, forceRefresh: Boolean = false): Flow<PageResponse<Discourse>> = swr(
+        forceRefresh = forceRefresh,
+        cached = { api.discoursesByCategory(categoryId, page, CACHE_ONLY) },
+        fresh = {
+            api.discoursesByCategory(categoryId, page, FORCE_REFRESH).also {
+                likesStore.recordServerCounts(discourses = it.data)
+            }
+        }
+    )
 
     val catalogueLanguage: String?
         get() = settings.getString(KEY_CATALOGUE_LANGUAGE, null)
@@ -104,6 +143,16 @@ class DiscourseRepository(
                 if (forceRefresh) likesStore.recordServerCounts(audios = it.data)
             }
         }
+
+    fun getDiscourseAudiosSwr(discourseId: String, forceRefresh: Boolean = false): Flow<DiscourseAudiosResponse> = swr(
+        forceRefresh = forceRefresh,
+        cached = { api.discourseAudios(discourseId, CACHE_ONLY) },
+        fresh = {
+            api.discourseAudios(discourseId, FORCE_REFRESH).also {
+                likesStore.recordServerCounts(audios = it.data)
+            }
+        }
+    )
 
     /**
      * Resolves a discourse from its ID for deep links. The API has no fetch-by-ID route, so the
@@ -136,10 +185,24 @@ class DiscourseRepository(
             }
         }
 
+    fun getWeeklyDiscourseStatsSwr(forceRefresh: Boolean = false): Flow<List<Discourse>> =
+        getWeeklyStatsSwr(KEY_STATS_DISCOURSES, statsDiscoursesAdapter, forceRefresh) {
+            api.discourseStats(cacheControl = FORCE_REFRESH).data.also {
+                likesStore.recordServerCounts(discourses = it)
+            }
+        }
+
     suspend fun getWeeklyAudioStats(forceRefresh: Boolean = false): List<DiscourseAudio> =
         getWeeklyStats(KEY_STATS_AUDIOS, statsAudiosAdapter, forceRefresh) {
             api.discourseAudioStats(cacheControl = cacheControl(forceRefresh)).data.also {
                 if (forceRefresh) likesStore.recordServerCounts(audios = it)
+            }
+        }
+
+    fun getWeeklyAudioStatsSwr(forceRefresh: Boolean = false): Flow<List<DiscourseAudio>> =
+        getWeeklyStatsSwr(KEY_STATS_AUDIOS, statsAudiosAdapter, forceRefresh) {
+            api.discourseAudioStats(cacheControl = FORCE_REFRESH).data.also {
+                likesStore.recordServerCounts(audios = it)
             }
         }
 
@@ -327,6 +390,57 @@ class DiscourseRepository(
         settings.edit()
             .putString(KEY_RECENTLY_PLAYED_AUDIOS, recentlyPlayedAudiosAdapter.toJson((listOf(updated) + recent).take(MAX_RECENT_PLAYED)))
             .apply()
+    }
+
+    private fun <T> getWeeklyStatsSwr(
+        key: String,
+        adapter: com.squareup.moshi.JsonAdapter<List<T>>,
+        forceRefresh: Boolean,
+        request: suspend () -> List<T>
+    ): Flow<List<T>> = flow {
+        val cached = settings.getString(key, null)?.let { json ->
+            runCatching { adapter.fromJson(json).orEmpty() }.getOrDefault(emptyList())
+        }.orEmpty()
+        if (!forceRefresh && cached.isNotEmpty()) emit(cached)
+        try {
+            val fresh = request()
+            saveStats(key, adapter, fresh)
+            if (fresh != cached || forceRefresh || cached.isEmpty()) emit(fresh)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            ErrorReporter.error("DiscourseRepository", "API request failed", error)
+            if (cached.isNotEmpty() && forceRefresh) emit(cached)
+        }
+    }
+
+    private fun <T> swr(
+        forceRefresh: Boolean = false,
+        cached: suspend () -> T?,
+        fresh: suspend () -> T
+    ): Flow<T> = flow {
+        val stale = if (forceRefresh) null else try {
+            cached()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+        if (stale != null) emit(stale)
+        try {
+            val updated = fresh()
+            if (updated != stale) emit(updated)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            ErrorReporter.error("DiscourseRepository", "API request failed", error)
+            if (stale == null) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(appContext, R.string.discourse_server_error, Toast.LENGTH_LONG).show()
+                }
+                throw error
+            }
+        }
     }
 
     private suspend fun <T> getWeeklyStats(
