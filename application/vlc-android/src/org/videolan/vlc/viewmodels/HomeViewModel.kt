@@ -14,12 +14,14 @@ import org.videolan.medialibrary.interfaces.media.MediaWrapper
 import org.videolan.tools.PLAYBACK_HISTORY
 import org.videolan.tools.Settings
 import org.videolan.vlc.discourse.*
+import org.videolan.vlc.media.KEY_RECENT_TRACK_ORDER
 import org.videolan.vlc.media.ListeningStatsStore
 import org.videolan.vlc.media.MAX_RECENT_PLAYED
 import org.videolan.vlc.media.MediaSessionBrowser
 import org.videolan.vlc.media.MediaUtils
-import org.videolan.vlc.media.interleaveRecent
 import org.videolan.vlc.media.listeningTime
+import org.videolan.vlc.media.loadRecentTrackOrder
+import org.videolan.vlc.media.orderRecentTracks
 import org.videolan.vlc.media.splitRecentHistory
 import org.videolan.vlc.mediadb.models.ListeningDay
 
@@ -49,7 +51,7 @@ class HomeViewModel @JvmOverloads constructor(
     private var listeningStatsJob: Job? = null
     private val pruningLocalHistory = AtomicBoolean()
     private val preferences = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == PLAYBACK_HISTORY || key == "osho_api_recently_played_audios" || key == "osho_api_recently_played_discourses")
+        if (key == PLAYBACK_HISTORY || key == KEY_RECENT_TRACK_ORDER || key == "osho_api_recently_played_audios" || key == "osho_api_recently_played_discourses")
             viewModelScope.launch { refreshHistory() }
     }
     private val history = Medialibrary.HistoryCb {
@@ -86,9 +88,10 @@ class HomeViewModel @JvmOverloads constructor(
                 val discourseTracks = audios.map { it.toMediaWrapper(getApplication()) }
                     .distinctBy { it.tag ?: it.uri }
                 val localTracks = local.distinctBy { it.tag ?: it.uri }
-                val tracks = interleaveRecent(discourseTracks, localTracks)
-                    .distinctBy { it.tag ?: it.uri }
-                    .take(MAX_RECENT_PLAYED)
+                val recentOrder = loadRecentTrackOrder(settings)
+                val tracks = orderRecentTracks(discourseTracks, localTracks, recentOrder) { media ->
+                    media.discourseAudioSnapshot()?.id ?: media.uri.toString()
+                }
                     .map { media ->
                         HomeTrack(media.discourseAudioSnapshot()?.id ?: media.uri.toString(), media.title,
                             MediaUtils.getDisplaySubtitle(getApplication(), media) ?: media.albumName ?: media.artistName.orEmpty(),

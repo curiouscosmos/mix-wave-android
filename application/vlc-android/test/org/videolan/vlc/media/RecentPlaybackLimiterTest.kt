@@ -35,4 +35,26 @@ class RecentPlaybackLimiterTest {
         assertEquals(listOf("track-1", "track-16"), listOf(kept.first(), kept.last()))
         assertEquals(listOf("track-17", "track-20"), listOf(stale.first(), stale.last()))
     }
+
+    @Test
+    fun ordersDiscourseAndLocalTracksByPlayRecency() {
+        val discourse = listOf("d3", "d2", "d1")
+        val local = listOf("l1")
+        val recentOrder = listOf("d3", "d2", "l1", "d1")
+
+        val result = orderRecentTracks(discourse, local, recentOrder) { it }
+
+        assertEquals(listOf("d3", "d2", "l1", "d1"), result)
+    }
+
+    @Test
+    fun fallsBackToInterleavingOnlyForUnrecordedLegacyTracks() {
+        val discourse = listOf("d3", "d2", "d1")
+        val local = listOf("l2", "l1")
+        val recentOrder = listOf("d3", "d2")
+
+        val result = orderRecentTracks(discourse, local, recentOrder) { it }
+
+        assertEquals(listOf("d3", "d2", "d1", "l2", "l1"), result)
+    }
 }
