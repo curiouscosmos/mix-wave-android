@@ -17,15 +17,20 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.videolan.medialibrary.Tools
 import org.videolan.medialibrary.interfaces.media.MediaWrapper
 import org.videolan.vlc.R
 
 internal fun trackListeningProgress(time: Long, length: Long): Int =
     if (length > 0) (time.toDouble() / length * 100).toInt().coerceIn(0, 100) else 0
 
+internal fun Double?.toDurationMs(): Long =
+    this?.takeIf { it.isFinite() && it > 0.0 }?.let { (it * 1000.0).toLong() } ?: 0L
+
 internal data class TrackCardStats(
     val plays: Long, val likes: Int, val downloaded: Boolean,
-    val played: Boolean = false, val downloadPercent: Int? = null
+    val played: Boolean = false, val downloadPercent: Int? = null,
+    val durationMs: Long = 0L
 )
 
 internal fun TextView.updateTrackStats(update: (TrackCardStats) -> TrackCardStats) {
@@ -73,6 +78,11 @@ internal fun TextView.bindTrackStats(stats: TrackCardStats) {
     if (stats.played) {
         appendBadge(R.drawable.ic_mark_as_played, tint = context.getColor(R.color.track_card_accent))
         descriptions += context.getString(R.string.talkback_already_played)
+    }
+    if (stats.durationMs > 0L) {
+        val duration = Tools.millisToString(stats.durationMs)
+        label.append("\n").append(duration)
+        descriptions += duration
     }
     text = label
     contentDescription = descriptions.joinToString(". ")

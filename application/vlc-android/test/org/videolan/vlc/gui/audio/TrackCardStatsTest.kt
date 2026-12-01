@@ -54,4 +54,13 @@ class TrackCardStatsTest {
         assertEquals("1  \uFFFC", view.text.toString())
         assertTrue(view.contentDescription.contains(view.context.getString(R.string.not_downloaded)))
     }
+
+    @Test fun durationAppearsUnderIconsAndSurvivesStatUpdates() {
+        val view = TextView(RuntimeEnvironment.application)
+        view.bindTrackStats(TrackCardStats(5, 40, true, durationMs = 3_661_000L))
+        assertEquals("5  40  \uFFFC\n1:01:01", view.text.toString())
+        assertTrue(view.contentDescription.contains("1:01:01"))
+        view.updateTrackStats { it.copy(likes = 41) }
+        assertEquals("5  41  \uFFFC\n1:01:01", view.text.toString())
+    }
 }

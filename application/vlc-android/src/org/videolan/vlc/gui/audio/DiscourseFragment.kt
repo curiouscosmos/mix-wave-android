@@ -718,7 +718,8 @@ class DiscourseFragment : BaseFragment() {
             holder.title.text = item.title
             holder.likes.isVisible = false
             holder.meta.bindTrackStats(TrackCardStats(item.plays.toLong(), item.totalLikes,
-                downloads.cachedState(item) == DiscourseDownloadState.DOWNLOADED))
+                downloads.cachedState(item) == DiscourseDownloadState.DOWNLOADED,
+                durationMs = item.durationSeconds.toDurationMs()))
             likesUi.bind(holder.itemView, item.id, true, item.title, item.totalLikes, audioItem = item)
             holder.itemView.contentDescription = "${holder.number.text}. ${item.title}. ${holder.meta.contentDescription}"
             holder.itemView.setOnClickListener { holder.bindingAdapterPosition.takeIf { it != RecyclerView.NO_POSITION }?.let(click) }

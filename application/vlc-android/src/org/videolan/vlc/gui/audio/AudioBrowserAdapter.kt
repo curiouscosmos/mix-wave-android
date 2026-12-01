@@ -374,7 +374,7 @@ open class AudioBrowserAdapter @JvmOverloads constructor(
                     topMargin = 12.dp
                 }
                 binding.subtitle.isSingleLine = false
-                binding.subtitle.maxLines = 2
+                binding.subtitle.maxLines = 3
                 (binding.subtitle.layoutParams as ConstraintLayout.LayoutParams).apply {
                     bottomToBottom = -1
                     bottomToTop = R.id.track_progress
@@ -461,7 +461,8 @@ open class AudioBrowserAdapter @JvmOverloads constructor(
             val audio = item.discourseAudioSnapshot()
             binding.subtitle.bindTrackStats(TrackCardStats(audio?.plays?.toLong() ?: item.playCount,
                 audio?.totalLikes ?: 0, item.uri.scheme in listOf("file", "content"),
-                played = showPlayedBadge && item.playCount > 0L))
+                played = showPlayedBadge && item.playCount > 0L,
+                durationMs = audio?.durationSeconds?.toDurationMs()?.takeIf { it > 0L } ?: item.length))
             if (ids != null) {
                 likesUi.value?.bind(binding.root, ids.audioId, true, item.title.orEmpty(), audio?.totalLikes ?: 0, audioItem = audio)
             } else {

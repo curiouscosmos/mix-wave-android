@@ -355,7 +355,8 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
                     card.findViewById<TextView>(R.id.discourse_track_title).text = audio.title
                     card.findViewById<TextView>(R.id.discourse_track_meta).bindTrackStats(
                         TrackCardStats(audio.plays.toLong(), audio.totalLikes, downloads.isAudioDownloaded(audio.id),
-                            downloadPercent = downloads.audioDownloadPercent(audio.discourseId, audio.id)))
+                            downloadPercent = downloads.audioDownloadPercent(audio.discourseId, audio.id),
+                            durationMs = audio.durationSeconds.toDurationMs()))
                     card.setOnClickListener { requireContext().playDiscourseAudio(audio) }
                     likesUi.bind(card, audio.id, true, audio.title, audio.totalLikes, audioItem = audio)
                     bindProgress(card, audio.id, null)
@@ -495,7 +496,8 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
         card.findViewById<TextView>(R.id.discourse_track_meta).bindTrackStats(
             TrackCardStats(snapshot.audio?.plays?.toLong() ?: track.playCount, snapshot.audio?.totalLikes ?: 0,
                 snapshot.audio?.let { downloads.isAudioDownloaded(it.id) } ?: (track.uri.scheme in listOf("file", "content")),
-                downloadPercent = snapshot.audio?.let { downloads.audioDownloadPercent(it.discourseId, it.id) }))
+                downloadPercent = snapshot.audio?.let { downloads.audioDownloadPercent(it.discourseId, it.id) },
+                durationMs = snapshot.audio?.durationSeconds?.toDurationMs()?.takeIf { it > 0L } ?: track.length))
         card.setOnClickListener { MediaUtils.openMedia(requireContext(), track) }
         track.discoursePlaybackIds()?.let {
             bindProgress(card, it.audioId, null)
