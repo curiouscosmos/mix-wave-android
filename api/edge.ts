@@ -1279,10 +1279,6 @@ BunnySDK.net.http.serve(
 		request: Request,
 	): Promise<Response> => {
 		try {
-			if (!hasValidApiKey(request)) {
-				return jsonResponse({ error: "Unauthorized" }, 401);
-			}
-
 			const url = new URL(
 				request.url,
 			);
@@ -1295,6 +1291,14 @@ BunnySDK.net.http.serve(
 			const resource = parts[0];
 			const id = parts[1];
 			const action = parts[2];
+
+			if (resource === "hlth" && !id) {
+				return jsonResponse({ status: "ok" }, 200);
+			}
+
+			if (!hasValidApiKey(request)) {
+				return jsonResponse({ error: "Unauthorized" }, 401);
+			}
 
 			/**
 			 * Health / API index
