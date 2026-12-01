@@ -7,6 +7,7 @@ import android.widget.ProgressBar
 import androidx.core.view.isVisible
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.style.LineHeightSpan
 import android.text.style.ReplacementSpan
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -81,11 +82,22 @@ internal fun TextView.bindTrackStats(stats: TrackCardStats) {
     }
     if (stats.durationMs > 0L) {
         val duration = Tools.millisToString(stats.durationMs)
-        label.append("\n").append(duration)
+        label.append("\n")
+        val durationStart = label.length
+        label.append(duration)
+        val topPaddingPx = (6 * resources.displayMetrics.density).toInt()
+        label.setSpan(DurationTopPaddingSpan(topPaddingPx), durationStart, label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         descriptions += duration
     }
     text = label
     contentDescription = descriptions.joinToString(". ")
+}
+
+private class DurationTopPaddingSpan(private val extraPx: Int) : LineHeightSpan {
+    override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt) {
+        fm.ascent -= extraPx
+        fm.top -= extraPx
+    }
 }
 
 private class TrackBadgeSpan(private val icon: Drawable, private val caption: String, context: Context,

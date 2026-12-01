@@ -363,8 +363,8 @@ open class AudioBrowserAdapter @JvmOverloads constructor(
                 binding.title.setTextColor(binding.root.context.getColor(R.color.discourse_track_text))
                 binding.title.setTypeface(binding.title.typeface, android.graphics.Typeface.BOLD)
                 binding.title.textSize = 18f
-                binding.title.isSingleLine = false
-                binding.title.maxLines = 2
+                binding.title.isSingleLine = true
+                binding.title.maxLines = 1
                 binding.subtitle.setTextColor(binding.root.context.getColor(R.color.discourse_track_secondary))
                 binding.subtitle.textSize = 12f
                 binding.itemMore.imageTintList = android.content.res.ColorStateList.valueOf(binding.title.currentTextColor)
