@@ -423,11 +423,13 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
                 if (BuildConfig.DEBUG) Log.i(TAG, "MediaPlayer.Event.Playing")
                 executeUpdate(true)
                 lastTime = getTime()
+                showNotification()
+                nbErrors = 0
+                if (playlistManager.player.isPausePending) return@EventListener
+                if (!isVideoPlaying && !playlistManager.browserAudioActive && volume == 0) setVolume(100)
                 audioFocusHelper.changeAudioFocus(true)
                 if (!wakeLock.isHeld) wakeLock.acquire()
-                showNotification()
                 startPlaybackHistoryTimer()
-                nbErrors = 0
                 syncAudioMixerWithPlayback()
                 switchToDownloadedDiscourse()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {

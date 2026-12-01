@@ -47,12 +47,20 @@ class VLCAudioFocusHelper(private val service: PlaybackService) {
     private lateinit var audioManager: AudioManager
     private lateinit var audioFocusRequest: AudioFocusRequest
     private var hasAudioFocus = false
+    private var lossTransientVolume = -1
     @Volatile
     private var podcastPlaying = false
     @Volatile
     internal var lossTransient = false
 
     private val audioFocusListener = createOnAudioFocusChangeListener()
+
+    private fun restoreDuckedVolume() {
+        if (lossTransientVolume > 0) {
+            service.setVolume(lossTransientVolume)
+            lossTransientVolume = -1
+        }
+    }
 
     internal fun changeAudioFocus(acquire: Boolean) {
         if (!this::audioManager.isInitialized) audioManager = service.getSystemService() ?: return
@@ -64,6 +72,7 @@ class VLCAudioFocusHelper(private val service: PlaybackService) {
                 if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
                     audioManager.setParameters("bgm_state=true")
                     hasAudioFocus = true
+                    restoreDuckedVolume()
                 }
             }
         } else if (hasAudioFocus) {
@@ -99,7 +108,6 @@ class VLCAudioFocusHelper(private val service: PlaybackService) {
     private fun createOnAudioFocusChangeListener(): AudioManager.OnAudioFocusChangeListener {
         return object : AudioManager.OnAudioFocusChangeListener {
             private val handler by lazy(LazyThreadSafetyMode.NONE) { Handler(Looper.getMainLooper()) }
-            private var lossTransientVolume = -1
             private var lossTime: Long = 0
             private var wasPlaying = false
 
@@ -111,6 +119,7 @@ class VLCAudioFocusHelper(private val service: PlaybackService) {
                     AudioManager.AUDIOFOCUS_LOSS -> {
                         if (BuildConfig.DEBUG) Log.i(TAG, "AUDIOFOCUS_LOSS")
                         // Pause playback
+                        restoreDuckedVolume()
                         changeAudioFocus(false)
                         service.pause()
                     }
@@ -129,8 +138,10 @@ class VLCAudioFocusHelper(private val service: PlaybackService) {
                                 pausePlayback()
                             } else if (service.settings.getBoolean(AUDIO_DUCKING, true)) {
                                 val volume = service.volume
-                                lossTransientVolume = volume
-                                service.setVolume(volume / 3)
+                                if (volume > 0) {
+                                    if (lossTransientVolume == -1) lossTransientVolume = volume
+                                    service.setVolume((lossTransientVolume / 3).coerceAtLeast(1))
+                                }
                             }
                         }
                     }
@@ -138,10 +149,7 @@ class VLCAudioFocusHelper(private val service: PlaybackService) {
                     AudioManager.AUDIOFOCUS_GAIN -> {
                         if (BuildConfig.DEBUG) Log.i(TAG, "AUDIOFOCUS_GAIN: ")
                         // Resume playback
-                        if (lossTransientVolume != -1) {
-                            service.setVolume(lossTransientVolume)
-                            lossTransientVolume = -1
-                        }
+                        restoreDuckedVolume()
 
                         if (lossTransient) {
                             val shouldResume = wasPlaying

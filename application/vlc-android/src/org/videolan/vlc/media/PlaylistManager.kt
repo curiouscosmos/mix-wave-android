@@ -1321,7 +1321,8 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
         override suspend fun onEvent(event: MediaPlayer.Event) {
             when (event.type) {
                 MediaPlayer.Event.Playing -> {
-                    service.startListening()
+                    val pausePending = player.isPausePending
+                    if (!pausePending) service.startListening()
                     val mw = withContext(Dispatchers.IO) {
                         getCurrentMedia()?.let {
                             medialibrary.findMedia(it).apply {
@@ -1345,7 +1346,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
                             refreshTrackMeta(mw)
                         }
                     }
-                    playingState.value = true
+                    if (!pausePending) playingState.value = true
                 }
                 MediaPlayer.Event.EndReached -> {
                     service.endListening()

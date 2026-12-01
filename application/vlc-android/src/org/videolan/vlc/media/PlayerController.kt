@@ -56,6 +56,7 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
     // Native playback state and the user's intent are separate: play() must survive
     // delayed Paused/Stopped events and player replacements.
     private var playRequested = false
+    internal val isPausePending get() = pauseRequestedAt != 0L && !playRequested
     private var sourceFallback: IMedia? = null
     private var sourceFallbackTimeout: Job? = null
     internal var preserveSpeedOnInput = false
@@ -161,7 +162,7 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
             media.addOption(":no-start-paused")
             media.addOption(":start-time=${time / 1000.0}")
             next.media = media
-            next.volume = volume
+            if (volume > 0) next.volume = volume
             next.rate = rate
             clearSourceFallback()
             sourceFallback = original
@@ -434,7 +435,7 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
         } finally {
             media.release()
         }
-        mediaplayer.volume = volume
+        if (volume > 0) mediaplayer.volume = volume
         mediaplayer.rate = rate
         outputRestore = time to restorePaused
         listenToPlayer()
@@ -573,7 +574,7 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
                     watchPlayback()
                     outputRestore?.let { (time, paused) ->
                         outputRestore = null
-                        mediaplayer.setTime(time)
+                        if (time > 0L && (mediaplayer.time - time).absoluteValue > 500L) mediaplayer.setTime(time)
                         if (paused) pause()
                     }
                 }
