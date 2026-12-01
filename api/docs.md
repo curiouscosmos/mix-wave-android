@@ -1,4 +1,4 @@
-https://api.rajneeshdiscourse.com/discourses/?page=1
+https://gateway.rajneeshdiscourse.com/discourses/?page=1
 
 All routes require the `x-api-key` header matching the configured API key.
 
@@ -51,7 +51,7 @@ Both fields are required: `has_cc` must be a JSON boolean (`true` or `false`, no
 
 Example:
 ```bash
-curl -X POST "https://api.rajneeshdiscourse.com/discourse-audios/AUDIO_UUID/cc" \
+curl -X POST "https://gateway.rajneeshdiscourse.com/discourse-audios/AUDIO_UUID/cc" \
   -H "x-api-key: YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"has_cc":true,"cc_path":"/captions/audio-uuid.vtt"}'

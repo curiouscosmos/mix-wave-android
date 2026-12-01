@@ -60,7 +60,7 @@ Primary goal: keep VLC's local media playback base, but present it as Rajneesh D
 
 The non-UI API integration lives in `application/vlc-android/src/org/videolan/vlc/discourse/`. Backend reference files are in `api/`; read `api/docs.md`, `api/types/discourse.type.ts`, and `api/edge.ts` when changing the contract. Do not integrate the `/seed` route into the Android app.
 
-The base URL is exposed as `BuildConfig.OSHO_API_URL` from `application/vlc-android/build.gradle`. Production currently uses `https://api.rajneeshdiscourse.com/`.
+The base URL is exposed as `BuildConfig.OSHO_API_URL` from `application/vlc-android/build.gradle`. Production currently uses `https://gateway.rajneeshdiscourse.com/`.
 
 ### Routes
 
