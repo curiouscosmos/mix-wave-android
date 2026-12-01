@@ -1453,11 +1453,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
 
     internal suspend fun recordRecentlyPlayed(media: MediaWrapper) {
         if (settings.getBoolean(KEY_INCOGNITO, false) || !settings.getBoolean(PLAYBACK_HISTORY, true)) return
-        val key = media.discoursePlaybackIds()?.audioId ?: media.uri.toString()
-        withContext(Dispatchers.IO) {
-            recordRecentTrackOrder(settings, key)
-            media.recordDiscourseRecentlyPlayed(ctx)
-        }
+        withContext(Dispatchers.IO) { media.recordDiscourseRecentlyPlayed(ctx) }
         savePlaycount(media)
     }
 
