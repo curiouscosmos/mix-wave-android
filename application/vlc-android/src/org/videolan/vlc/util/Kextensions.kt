@@ -121,19 +121,23 @@ fun FragmentActivity.share(title:String, content: String) {
 
 suspend fun AppCompatActivity.share(media: MediaWrapper) {
     val intentShareFile = Intent(Intent.ACTION_SEND)
-    val fileWithinMyDir = File(media.uri.path)
+    val fileWithinMyDir = media.uri.path?.let { File(it) }
     val validFile = withContext(Dispatchers.IO) {
-        fileWithinMyDir.exists()
+        fileWithinMyDir?.exists() == true
     }
 
-    if (isStarted())
-        if (validFile) {
+    if (isStarted()) {
+        val contentUri = if (validFile && fileWithinMyDir != null) {
+            runCatching { FileProvider.getUriForFile(this, "$packageName.provider", fileWithinMyDir) }.getOrNull()
+        } else null
+        if (contentUri != null) {
             intentShareFile.type = if (media.type == TYPE_VIDEO) "video/*" else "audio/*"
-            intentShareFile.putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(this, "$packageName.provider", fileWithinMyDir))
+            intentShareFile.putExtra(Intent.EXTRA_STREAM, contentUri)
             intentShareFile.putExtra(Intent.EXTRA_SUBJECT, media.title)
             intentShareFile.putExtra(Intent.EXTRA_TEXT, getString(R.string.share_message, media.title))
             startActivity(Intent.createChooser(intentShareFile, getString(R.string.share_file, media.title)))
         } else Snackbar.make(findViewById(android.R.id.content), R.string.invalid_file, Snackbar.LENGTH_LONG).show()
+    }
 }
 
 fun FragmentActivity.share(medias: List<MediaWrapper>) = lifecycleScope.launch {

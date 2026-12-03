@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.videolan.medialibrary.interfaces.media.MediaWrapper
 import org.videolan.resources.AndroidDevices
 import org.videolan.resources.VLCOptions
 import org.videolan.tools.AppScope
@@ -32,6 +33,7 @@ import org.videolan.tools.Settings
 import org.videolan.vlc.PlaybackService
 import org.videolan.vlc.R
 import org.videolan.vlc.databinding.PlayerOptionItemBinding
+import org.videolan.vlc.discourse.discourseAudioSnapshot
 import org.videolan.vlc.discourse.discourseShareUrl
 import org.videolan.vlc.gui.AudioPlayerContainerActivity
 import org.videolan.vlc.gui.BaseActivity
@@ -257,14 +259,14 @@ class PlayerOptionsDelegate(val activity: FragmentActivity, val service: Playbac
             }
             ID_SHOW_AUDIO_TIPS -> {
                 hide()
-                val audioPlayerContainerActivity = activity as AudioPlayerContainerActivity
+                val audioPlayerContainerActivity = activity as? AudioPlayerContainerActivity ?: return
                 audioPlayerContainerActivity.findViewById<ViewStubCompat>(R.id.audio_player_tips)?.let {
                     audioPlayerContainerActivity.tipsDelegate.init(it)
                 }
             }
             ID_SHOW_PLAYLIST_TIPS -> {
                 hide()
-                val audioPlayerContainerActivity = activity as AudioPlayerContainerActivity
+                val audioPlayerContainerActivity = activity as? AudioPlayerContainerActivity ?: return
                 audioPlayerContainerActivity.findViewById<ViewStubCompat>(R.id.audio_playlist_tips)?.let {
                     audioPlayerContainerActivity.playlistTipsDelegate.init(it)
                 }
@@ -281,26 +283,7 @@ class PlayerOptionsDelegate(val activity: FragmentActivity, val service: Playbac
             ID_SHARE -> {
                 hide()
                 service.playlistManager.getCurrentMedia()?.let { media ->
-                    val trackInfo = buildString {
-                        var started = false
-                        if (media.title.isNotBlank()) {
-                            append(media.title)
-                            started = true
-                        }
-                        if (media.albumName.isNotBlank()) {
-                            if (started) append(" ${TextUtils.SEPARATOR} ")
-                            started = true
-                            append(media.albumName)
-                        }
-                        if (media.artistName.isNotBlank()) {
-                            if (started) append(" ${TextUtils.SEPARATOR} ")
-                            append(media.artistName)
-                        }
-                        media.discourseShareUrl()?.let { url ->
-                            if (isNotEmpty()) append('\n')
-                            append(url)
-                        }
-                    }
+                    val trackInfo = buildShareTrackInfo(media)
                     activity.share("", activity.getString(R.string.share_track, trackInfo))
                 }
             }
@@ -453,9 +436,25 @@ class PlayerOptionsDelegate(val activity: FragmentActivity, val service: Playbac
         inner class ViewHolder(val binding: PlayerOptionItemBinding) : RecyclerView.ViewHolder(binding.root) {
 
             init {
-                itemView.setOnClickListener { onClick(dataset[layoutPosition]) }
+                itemView.setOnClickListener {
+                    if (layoutPosition in dataset.indices) onClick(dataset[layoutPosition])
+                }
             }
         }
+    }
+}
+
+internal fun buildShareTrackInfo(media: MediaWrapper): String = buildString {
+    val parts = listOfNotNull(
+        media.title?.takeIf { it.isNotBlank() },
+        (media.albumName?.takeIf { it.isNotBlank() }
+            ?: media.discourseAudioSnapshot()?.discourseName?.takeIf { it.isNotBlank() }),
+        media.artistName?.takeIf { it.isNotBlank() }
+    )
+    append(parts.joinToString(" ${TextUtils.SEPARATOR} "))
+    media.discourseShareUrl()?.let { url ->
+        if (isNotEmpty()) append('\n')
+        append(url)
     }
 }
 

@@ -85,7 +85,7 @@ internal fun MediaWrapper.configureDiscourseInput(media: IMedia) {
     if (discoursePlaybackIds() != null) media.addOption(":demux=avformat,any")
 }
 
-private val snapshotCache = android.util.LruCache<String, DiscourseAudio>(32)
+private val snapshotCache = androidx.collection.LruCache<String, DiscourseAudio>(32)
 
 /** Full audio snapshot kept in the media tag. Used to seed favourites from the player. */
 fun MediaWrapper.discourseAudioSnapshot(): DiscourseAudio? {
