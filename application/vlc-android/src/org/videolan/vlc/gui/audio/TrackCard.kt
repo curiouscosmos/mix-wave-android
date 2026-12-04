@@ -51,8 +51,21 @@ internal fun TextView.bindTrackStats(stats: TrackCardStats) {
     val label = SpannableStringBuilder()
     val descriptions = mutableListOf<String>()
     val foreground = context.getColor(R.color.discourse_track_text)
+    if (stats.durationMs > 0L) {
+        val duration = Tools.millisToString(stats.durationMs)
+        val durationStart = label.length
+        label.append(duration)
+        val density = resources.displayMetrics.density
+        val topPaddingPx = (4 * density).toInt()
+        val bottomPaddingPx = (6 * density).toInt()
+        label.setSpan(DurationPaddingSpan(topPaddingPx, bottomPaddingPx), durationStart, label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        label.append("\n")
+        descriptions += duration
+    }
+    var hasBadges = false
     fun appendBadge(resource: Int, caption: String = "", tint: Int = foreground, percent: Int? = null) {
-        if (label.isNotEmpty()) label.append("  ")
+        if (hasBadges) label.append("  ")
+        hasBadges = true
         val icon = AppCompatResources.getDrawable(context, resource)!!.mutate()
         icon.setTint(tint)
         val start = label.length
@@ -80,23 +93,16 @@ internal fun TextView.bindTrackStats(stats: TrackCardStats) {
         appendBadge(R.drawable.ic_mark_as_played, tint = context.getColor(R.color.track_card_accent))
         descriptions += context.getString(R.string.talkback_already_played)
     }
-    if (stats.durationMs > 0L) {
-        val duration = Tools.millisToString(stats.durationMs)
-        label.append("\n")
-        val durationStart = label.length
-        label.append(duration)
-        val topPaddingPx = (6 * resources.displayMetrics.density).toInt()
-        label.setSpan(DurationTopPaddingSpan(topPaddingPx), durationStart, label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        descriptions += duration
-    }
     text = label
     contentDescription = descriptions.joinToString(". ")
 }
 
-private class DurationTopPaddingSpan(private val extraPx: Int) : LineHeightSpan {
+private class DurationPaddingSpan(private val topPx: Int, private val bottomPx: Int) : LineHeightSpan {
     override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt) {
-        fm.ascent -= extraPx
-        fm.top -= extraPx
+        fm.ascent -= topPx
+        fm.top -= topPx
+        fm.descent += bottomPx
+        fm.bottom += bottomPx
     }
 }
 
