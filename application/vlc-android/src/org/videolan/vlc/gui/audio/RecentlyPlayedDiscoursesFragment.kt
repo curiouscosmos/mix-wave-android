@@ -20,7 +20,7 @@ import org.videolan.vlc.discourse.discoursePlaybackIds
 import org.videolan.vlc.discourse.discourseAudioSnapshot
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
-import androidx.fragment.app.viewModels
+import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
@@ -48,7 +48,7 @@ import org.videolan.vlc.gui.helpers.getAudioIconDrawable
 import org.videolan.vlc.media.MediaUtils
 
 class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_discourses) {
-    private val model: HomeViewModel by viewModels()
+    private val model: HomeViewModel by activityViewModels()
     private lateinit var rows: HomeAdapter
     private val imageJobs = HashMap<View, Job>()
     private val horizontalStates = HashMap<String, android.os.Parcelable?>()
@@ -91,7 +91,9 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
         }
     }
     override fun onDestroyView() {
-        view?.findViewById<RecyclerView>(R.id.home_rows)?.adapter = null
+        val recycler = view?.findViewById<RecyclerView>(R.id.home_rows)
+        model.scrollState = recycler?.layoutManager?.onSaveInstanceState()
+        recycler?.adapter = null
         imageJobs.values.forEach { it.cancel() }
         imageJobs.clear()
         progressCards.clear()
@@ -104,7 +106,7 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
         super.onViewCreated(view, savedInstanceState)
         likesUi = DiscourseLikesUi(requireContext(), viewLifecycleOwner)
         rows = HomeAdapter()
-        view.findViewById<RecyclerView>(R.id.home_rows).apply {
+        val list = view.findViewById<RecyclerView>(R.id.home_rows).apply {
             layoutManager = LinearLayoutManager(context)
             adapter = rows
             itemAnimator = null
@@ -116,6 +118,7 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
             })
         }
         renderRows()
+        model.scrollState?.let { list.layoutManager?.onRestoreInstanceState(it) }
         val swipe = view.findViewById<SwipeRefreshLayout>(R.id.all_stats_swipe)
         swipe.setOnRefreshListener { model.refreshHistory(); model.loadWeekly(true) }
         model.refreshing.observe(viewLifecycleOwner) { swipe.isRefreshing = it }
@@ -570,6 +573,6 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
         super.onResume()
         model.refreshHistory()
         model.refreshListeningStats()
-        model.loadWeekly()
+        model.ensureWeeklyLoaded()
     }
 }

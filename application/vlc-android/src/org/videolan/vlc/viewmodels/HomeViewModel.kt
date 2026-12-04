@@ -41,6 +41,7 @@ class HomeViewModel @JvmOverloads constructor(
     val showListeningStats = MutableLiveData(false)
     val weekListeningMs = MutableLiveData(0L)
     val refreshing = MutableLiveData(false)
+    var scrollState: android.os.Parcelable? = null
     private var historyJob: Job? = null
     private var statsJob: Job? = null
     private var listeningStatsJob: Job? = null
@@ -81,10 +82,17 @@ class HomeViewModel @JvmOverloads constructor(
         }
     }
 
+    fun ensureWeeklyLoaded() {
+        if (weeklyDiscourses.value.isNullOrEmpty() && weeklyTracks.value.isNullOrEmpty()) {
+            loadWeekly(false)
+        }
+    }
+
     fun loadWeekly(force: Boolean = false) {
         if (statsJob?.isActive == true) return
+        val showSpinner = force || (weeklyDiscourses.value.isNullOrEmpty() && weeklyTracks.value.isNullOrEmpty())
         statsJob = viewModelScope.launch {
-            refreshing.value = true
+            if (showSpinner) refreshing.value = true
             try {
                 supervisorScope {
                     launch {
@@ -133,8 +141,8 @@ class HomeViewModel @JvmOverloads constructor(
                     .database.listeningStatsDao().days().first()
                 hasListeningActivityBeforeToday(days, today) to listeningTime(days, today).week
             }
-            showListeningStats.value = visible
-            weekListeningMs.value = weekMs
+            if (showListeningStats.value != visible) showListeningStats.value = visible
+            if (weekListeningMs.value != weekMs) weekListeningMs.value = weekMs
         }
     }
 
