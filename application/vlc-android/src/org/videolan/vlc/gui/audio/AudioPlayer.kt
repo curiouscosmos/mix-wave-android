@@ -85,6 +85,7 @@ import org.videolan.resources.TAG_ITEM
 import org.videolan.resources.util.parcelable
 import org.videolan.tools.AUDIO_HINGE_ON_RIGHT
 import org.videolan.tools.KEY_AUDIO_PLAYER_SHOW_COVER
+import org.videolan.tools.KEY_MAIN_AUDIO_BOOST_LEVEL
 import org.videolan.tools.KEY_AUDIO_SHOW_BOOKMARK_MARKERS
 import org.videolan.tools.KEY_AUDIO_SHOW_BOOkMARK_BUTTONS
 import org.videolan.tools.KEY_PLAYBACK_SPEED_AUDIO_GLOBAL
@@ -168,6 +169,7 @@ private const val BOOKMARK_COOLDOWN_MS = 5_000L
 class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlayerAnimator by AudioPlayerAnimator() {
     private var clipEditor: ClipEditor? = null
     private var captions: PlayerCaptions? = null
+    private var audioBoostToast: android.widget.Toast? = null
     private var captionSlideOffset = 0f
     internal fun openCaptionsForClip() { captions?.openForClip() }
     internal fun refreshCaptionRange() { captions?.render() }
@@ -409,6 +411,19 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
 
         binding.songTitle?.setOnClickListener { coverMediaSwitcherListener.onTextClicked() }
         binding.songSubtitle?.setOnClickListener { coverMediaSwitcherListener.onTextClicked() }
+        binding.playerAudioBoost?.setOnClickListener {
+            val level = playlistModel.service?.cycleMainAudioBoostLevel() ?: run {
+                val current = settings.getInt(KEY_MAIN_AUDIO_BOOST_LEVEL, 0)
+                val next = PlaybackService.nextAudioBoostLevel(current)
+                settings.putSingle(KEY_MAIN_AUDIO_BOOST_LEVEL, next)
+                next
+            }
+            updateAudioBoost(level)
+            val label = audioBoostLabelRes(level)
+            audioBoostToast?.cancel()
+            audioBoostToast = android.widget.Toast.makeText(requireContext(), label, android.widget.Toast.LENGTH_SHORT).also { it.show() }
+        }
+        updateAudioBoost()
         binding.playerAddPlaylist?.setOnClickListener {
             playlistModel.currentMediaWrapper?.let { requireActivity().addToPlaylist(listOf(it)) }
         }
@@ -510,6 +525,8 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
         captions = null
         clipEditor?.dispose()
         clipEditor = null
+        audioBoostToast?.cancel()
+        audioBoostToast = null
         super.onDestroyView()
     }
 
@@ -866,8 +883,32 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
         }
     }
 
+    private fun audioBoostDrawableRes(level: Int): Int = when (level.coerceIn(0, PlaybackService.MAX_AUDIO_BOOST_LEVEL)) {
+        1 -> R.drawable.ic_audio_boost_1
+        2 -> R.drawable.ic_audio_boost_2
+        3 -> R.drawable.ic_audio_boost_3
+        else -> R.drawable.ic_audio_boost_off
+    }
+
+    private fun audioBoostLabelRes(level: Int): Int = when (level.coerceIn(0, PlaybackService.MAX_AUDIO_BOOST_LEVEL)) {
+        1 -> R.string.player_audio_boost_level_1
+        2 -> R.string.player_audio_boost_level_2
+        3 -> R.string.player_audio_boost_level_3
+        else -> R.string.player_audio_boost_off
+    }
+
+    private fun updateAudioBoost(level: Int = playlistModel.service?.mainAudioBoostLevel
+        ?: settings.getInt(KEY_MAIN_AUDIO_BOOST_LEVEL, 0)) {
+        val clamped = level.coerceIn(0, PlaybackService.MAX_AUDIO_BOOST_LEVEL)
+        binding.playerAudioBoost?.apply {
+            setImageResource(audioBoostDrawableRes(clamped))
+            contentDescription = context.getString(audioBoostLabelRes(clamped))
+        }
+    }
+
     private fun updatePlayerActions() {
         val ctx = context ?: return
+        updateAudioBoost()
         captions?.update()
         clipEditor?.update()
         updateTrackDownload()

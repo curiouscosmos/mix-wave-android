@@ -300,6 +300,8 @@ internal class AudioPlayerAnimator : IAudioPlayerAnimator, LifecycleObserver {
             binding.playerBookmark.visibility = actionsVisibility
             binding.root.findViewById<View>(R.id.player_download).visibility = actionsVisibility
         }
+        binding.playerAudioBoost?.alpha = slideOffset
+        binding.playerAudioBoost?.visibility = if (slideOffset > 0F && (binding.expandedQueue == null || showCover)) View.VISIBLE else View.GONE
         binding.playerAddPlaylist?.alpha = slideOffset
         binding.playerAddPlaylist?.visibility = if (slideOffset > 0F && (binding.expandedQueue == null || showCover)) View.VISIBLE else View.GONE
         if (binding.expandedQueue != null) {

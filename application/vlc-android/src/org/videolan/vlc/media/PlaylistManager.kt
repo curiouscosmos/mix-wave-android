@@ -705,9 +705,13 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
             preBrowserVolume = player.getVolume()
             player.setVolume(0)
         } else {
-            player.setVolume(if (preBrowserVolume >= 0) preBrowserVolume else 100)
+            player.setVolume(if (preBrowserVolume >= 0) preBrowserVolume else service.mainAudioBoostVolume)
             preBrowserVolume = -1
         }
+    }
+
+    fun updatePreBrowserVolume(volume: Int) {
+        if (browserAudioActive) preBrowserVolume = volume
     }
 
     @MainThread

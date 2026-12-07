@@ -348,10 +348,16 @@
                     android:onClick="@{fragment::onSearchClick}"
                     android:padding="8dp"
                     app:layout_constraintBottom_toBottomOf="parent"
-                    app:layout_constraintEnd_toStartOf="@+id/player_cc"
+                    app:layout_constraintEnd_toStartOf="@+id/player_audio_boost"
                     app:layout_constraintTop_toTopOf="parent"
                     app:srcCompat="@drawable/ic_search_audio" />
 
+            <ImageView android:id="@+id/player_audio_boost"
+                    android:layout_width="@dimen/audio_player_button_size" android:layout_height="@dimen/audio_player_button_size"
+                    android:padding="8dp" android:focusable="true" android:contentDescription="@string/player_audio_boost_off"
+                    android:background="?attr/selectableItemBackgroundBorderless" app:srcCompat="@drawable/ic_audio_boost_off"
+                    app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
+                    app:layout_constraintEnd_toStartOf="@id/player_cc" />
             <Button android:id="@+id/player_cc"
                     android:layout_width="@dimen/audio_player_button_size" android:layout_height="@dimen/audio_player_button_size"
                     android:text="CC" android:padding="0dp" android:contentDescription="@string/caption_label"

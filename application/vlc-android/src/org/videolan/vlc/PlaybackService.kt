@@ -151,6 +151,7 @@ import org.videolan.tools.KEY_ANDROID_AUTO_QUEUE_INFO_POS_VAL
 import org.videolan.tools.KEY_ANDROID_AUTO_SUBTITLE_SCALE_VAL
 import org.videolan.tools.KEY_ANDROID_AUTO_TITLE_SCALE_VAL
 import org.videolan.tools.KEY_AUDIO_TASK_REMOVED
+import org.videolan.tools.KEY_MAIN_AUDIO_BOOST_LEVEL
 import org.videolan.tools.KEY_CURRENT_MEDIA_IS_AUDIO
 import org.videolan.tools.KEY_ENABLE_HEADSET_DETECTION
 import org.videolan.tools.KEY_ENABLE_PLAY_ON_HEADSET_INSERTION
@@ -298,6 +299,10 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         private set
     var mixerLoop = true
         private set
+    var mainAudioBoostLevel: Int = 0
+        private set
+    val mainAudioBoostVolume: Int
+        get() = boostVolumeForLevel(mainAudioBoostLevel)
     private lateinit var carConnection: CarConnection
     private var offlineHandoffJob: Job? = null
     private val listeningStats by lazy { PlaybackListeningStats(this) }
@@ -426,7 +431,9 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
                 showNotification()
                 nbErrors = 0
                 if (playlistManager.player.isPausePending) return@EventListener
-                if (!isVideoPlaying && !playlistManager.browserAudioActive && volume == 0) setVolume(100)
+                if (!isVideoPlaying && !playlistManager.browserAudioActive && !audioFocusHelper.isDucked && volume != mainAudioBoostVolume) {
+                    setVolume(mainAudioBoostVolume)
+                }
                 audioFocusHelper.changeAudioFocus(true)
                 if (!wakeLock.isHeld) wakeLock.acquire()
                 startPlaybackHistoryTimer()
@@ -876,6 +883,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         medialibrary = Medialibrary.getInstance()
         artworkMap = HashMap<String, Uri>()
         restoreAudioMixer()
+        restoreMainAudioBoost()
 
         browserCallback = MediaBrowserCallback(this)
         browserCallback.registerCallback {
@@ -2067,6 +2075,35 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
     @MainThread
     fun setVolume(volume: Int) = playlistManager.player.setVolume(volume)
 
+    private fun restoreMainAudioBoost() {
+        mainAudioBoostLevel = settings.getInt(KEY_MAIN_AUDIO_BOOST_LEVEL, 0).coerceIn(0, MAX_AUDIO_BOOST_LEVEL)
+    }
+
+    @MainThread
+    fun setMainAudioBoostLevel(level: Int): Int {
+        val clamped = level.coerceIn(0, MAX_AUDIO_BOOST_LEVEL)
+        mainAudioBoostLevel = clamped
+        settings.edit { putInt(KEY_MAIN_AUDIO_BOOST_LEVEL, clamped) }
+        applyMainAudioBoost()
+        return clamped
+    }
+
+    @MainThread
+    fun cycleMainAudioBoostLevel(): Int =
+        setMainAudioBoostLevel(nextAudioBoostLevel(mainAudioBoostLevel))
+
+    private fun applyMainAudioBoost() {
+        if (isVideoPlaying) return
+        val target = mainAudioBoostVolume
+        if (playlistManager.browserAudioActive) {
+            playlistManager.updatePreBrowserVolume(target)
+        } else if (audioFocusHelper.isDucked) {
+            audioFocusHelper.updateDuckedTargetVolume(target)
+        } else {
+            setVolume(target)
+        }
+    }
+
     private fun restoreAudioMixer() {
         mixerVolume = settings.getInt(KEY_AUDIO_MIXER_VOLUME, mixerVolume).coerceIn(1, 100)
         mixerLoop = settings.getBoolean(KEY_AUDIO_MIXER_LOOP, mixerLoop)
@@ -2456,6 +2493,18 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
     }
 
     companion object {
+        const val MAX_AUDIO_BOOST_LEVEL = 3
+
+        fun nextAudioBoostLevel(current: Int): Int =
+            (current.coerceIn(0, MAX_AUDIO_BOOST_LEVEL) + 1) % (MAX_AUDIO_BOOST_LEVEL + 1)
+
+        fun boostVolumeForLevel(level: Int): Int = when (level.coerceIn(0, MAX_AUDIO_BOOST_LEVEL)) {
+            1 -> 135
+            2 -> 170
+            3 -> 200
+            else -> 100
+        }
+
         val serviceFlow = MutableStateFlow<PlaybackService?>(null)
         val instance: PlaybackService?
             get() = serviceFlow.value

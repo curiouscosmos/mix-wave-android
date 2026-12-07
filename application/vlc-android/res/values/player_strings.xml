@@ -5,4 +5,8 @@
     <string name="player_sleep_timer">Sleep Timer</string>
     <string name="player_discourse_unavailable">Discourse details are unavailable.</string>
     <string name="player_action_failed">Could not complete this action. Please try again.</string>
+    <string name="player_audio_boost_off">Audio Boost: Off</string>
+    <string name="player_audio_boost_level_1">Audio Boost: Level 1</string>
+    <string name="player_audio_boost_level_2">Audio Boost: Level 2</string>
+    <string name="player_audio_boost_level_3">Audio Boost: Level 3</string>
 </resources>
