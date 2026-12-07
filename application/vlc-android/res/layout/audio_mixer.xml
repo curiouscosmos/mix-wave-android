@@ -47,6 +47,48 @@
         </LinearLayout>
     </LinearLayout>
 
+    <LinearLayout
+            android:id="@+id/audio_mixer_empty_state"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="top|center_horizontal"
+            android:orientation="vertical"
+            android:paddingHorizontal="24dp"
+            android:paddingTop="32dp"
+            android:visibility="gone">
+
+        <androidx.appcompat.widget.AppCompatImageView
+                android:layout_width="54dp"
+                android:layout_height="54dp"
+                android:importantForAccessibility="no"
+                app:srcCompat="@drawable/ic_empty_warning" />
+
+        <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:gravity="center"
+                android:maxWidth="600dp"
+                android:text="@string/audio_mixer_empty"
+                android:textColor="@color/audio_mixer_text_secondary"
+                android:textSize="16sp" />
+
+        <com.google.android.material.button.MaterialButton
+                android:id="@+id/audio_mixer_go_local"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:minHeight="48dp"
+                android:text="@string/audio_mixer_go_local_tracks"
+                android:textAllCaps="false"
+                android:textColor="@color/audio_mixer_accent"
+                app:cornerRadius="8dp"
+                app:strokeColor="@color/audio_mixer_accent"
+                app:strokeWidth="1dp" />
+    </LinearLayout>
+
     <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/audio_list"
             android:layout_width="@dimen/default_content_width"
@@ -160,16 +202,6 @@
                         app:cornerRadius="5dp"
                         app:backgroundTint="@color/audio_mixer_toggle_background"
                         app:iconSize="20dp" />
-
-                <androidx.appcompat.widget.AppCompatImageButton
-                        android:id="@+id/audio_mixer_more"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:layout_marginStart="4dp"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/more_actions"
-                        app:srcCompat="@drawable/ic_more"
-                        app:tint="?attr/colorControlNormal" />
             </LinearLayout>
 
             <LinearLayout

@@ -71,6 +71,18 @@ class EmptyLoadingStateView : FrameLayout {
         get() = grantPermissionButton.text.toString()
         set(value) { grantPermissionButton.text = value }
 
+    var permissionText: String? = null
+        set(value) {
+            field = value
+            applyPermissionText(state)
+        }
+
+    var showPickFileButton: Boolean = true
+        set(value) {
+            field = value
+            applyPickFileVisibility(state)
+        }
+
     lateinit var container: ConstraintLayout
     var showNoMedia: Boolean = true
     private var compactMode: Boolean = false
@@ -86,23 +98,33 @@ class EmptyLoadingStateView : FrameLayout {
             loadingTitle.visibility = if (value == EmptyLoadingState.LOADING) VISIBLE else GONE
             emptyTextView.visibility = if (value in arrayOf(EmptyLoadingState.EMPTY, EmptyLoadingState.EMPTY_SEARCH, EmptyLoadingState.EMPTY_FAVORITES)) VISIBLE else GONE
             emptyImageView.visibility = if (value in arrayOf(EmptyLoadingState.EMPTY,EmptyLoadingState.MISSING_PERMISSION, EmptyLoadingState.MISSING_AUDIO_PERMISSION, EmptyLoadingState.EMPTY_SEARCH, EmptyLoadingState.EMPTY_FAVORITES)) VISIBLE else GONE
-            emptyImageView.setImageBitmap(context.getBitmapFromDrawable(if (value == EmptyLoadingState.EMPTY_FAVORITES) R.drawable.ic_fav_empty else if (value in arrayOf(EmptyLoadingState.EMPTY, EmptyLoadingState.EMPTY_SEARCH, EmptyLoadingState.EMPTY_FAVORITES)) R.drawable.ic_empty else R.drawable.ic_empty_warning))
+            emptyImageView.setImageBitmap(context.getBitmapFromDrawable(if (value == EmptyLoadingState.EMPTY_FAVORITES) R.drawable.ic_fav_empty else R.drawable.ic_empty_warning))
             permissionTitle.visibility = if (value in arrayOf(EmptyLoadingState.MISSING_PERMISSION, EmptyLoadingState.MISSING_AUDIO_PERMISSION)) VISIBLE else GONE
             permissionTextView.visibility = if (value in arrayOf(EmptyLoadingState.MISSING_PERMISSION, EmptyLoadingState.MISSING_AUDIO_PERMISSION)) VISIBLE else GONE
             grantPermissionButton.visibility = if (value in arrayOf(EmptyLoadingState.MISSING_PERMISSION, EmptyLoadingState.MISSING_AUDIO_PERMISSION)) VISIBLE else GONE
-            pickFileButton.visibility = if (value in arrayOf(EmptyLoadingState.MISSING_PERMISSION, EmptyLoadingState.MISSING_AUDIO_PERMISSION) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) VISIBLE else GONE
+            applyPickFileVisibility(value)
             noMediaButton.visibility = if (showNoMedia && value == EmptyLoadingState.EMPTY) VISIBLE else if (value == EmptyLoadingState.EMPTY_FAVORITES) INVISIBLE else GONE
-            permissionTextView.text = when (state) {
-                EmptyLoadingState.MISSING_AUDIO_PERMISSION -> context.getString(R.string.permission_audio)
-                else ->
-                    buildString {
-                        append(context.getString(R.string.permission_expanation_no_allow))
-                        append("\n\n")
-                        append(context.getString(R.string.permission_expanation_allow))
-                    }
-            }
+            applyPermissionText(value)
             field = value
         }
+
+    private fun applyPermissionText(value: EmptyLoadingState) {
+        if (!::permissionTextView.isInitialized) return
+        permissionTextView.text = permissionText ?: when (value) {
+            EmptyLoadingState.MISSING_AUDIO_PERMISSION -> context.getString(R.string.permission_audio)
+            else ->
+                buildString {
+                    append(context.getString(R.string.permission_expanation_no_allow))
+                    append("\n\n")
+                    append(context.getString(R.string.permission_expanation_allow))
+                }
+        }
+    }
+
+    private fun applyPickFileVisibility(value: EmptyLoadingState) {
+        if (!::pickFileButton.isInitialized) return
+        pickFileButton.visibility = if (showPickFileButton && value in arrayOf(EmptyLoadingState.MISSING_PERMISSION, EmptyLoadingState.MISSING_AUDIO_PERMISSION) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) VISIBLE else GONE
+    }
 
     var emptyText: String = context.getString(R.string.nomedia)
         set(value) {

@@ -43,6 +43,7 @@ import org.videolan.resources.ID_DIRECTORIES
 import org.videolan.resources.ID_PLAYLISTS
 import org.videolan.resources.util.parcelableList
 import org.videolan.tools.isStarted
+import org.videolan.tools.putSingle
 import org.videolan.tools.setGone
 import org.videolan.tools.setVisible
 import org.videolan.vlc.BuildConfig
@@ -194,6 +195,13 @@ class Navigator : NavigationBarView.OnItemSelectedListener, DefaultLifecycleObse
         showFragment(fragment, R.id.nav_search)
     }
 
+    override fun openDiscoursesLocal() {
+        appbarLayout.setExpanded(true, true)
+        activity.slideDownAudioPlayer()
+        settings.putSingle(DiscoursesFragment.KEY_DISCOURSES_TAB, DiscoursesFragment.LOCAL_TAB)
+        showFragment(R.id.nav_discourses)
+    }
+
     override fun openDiscourse(discourse: org.videolan.vlc.discourse.Discourse) {
         org.videolan.vlc.gui.audio.DiscourseDetailActivity.open(activity, discourse)
     }
@@ -223,5 +231,6 @@ interface INavigator {
     fun configurationChanged(size: Int)
     fun getFragmentWidth(activity: Activity): Int
     fun openSearch(focusInput: Boolean = false)
+    fun openDiscoursesLocal()
     fun openDiscourse(discourse: org.videolan.vlc.discourse.Discourse)
 }
