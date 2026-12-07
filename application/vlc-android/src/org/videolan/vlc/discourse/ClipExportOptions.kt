@@ -18,7 +18,8 @@ internal data class ClipExportOptions(
     val fadeIn: Boolean = false,
     val fadeOut: Boolean = false,
     val exportFolderUri: String? = null,
-    val videoRatio: ClipVideoRatio = ClipVideoRatio.ORIGINAL
+    val videoRatio: ClipVideoRatio = ClipVideoRatio.ORIGINAL,
+    val useOriginal: Boolean = false
 ) {
     val processed get() = mixer != null || fadeIn || fadeOut
 
@@ -27,6 +28,7 @@ internal data class ClipExportOptions(
         put("video_ratio", videoRatio.name)
         put("fade_in", fadeIn)
         put("fade_out", fadeOut)
+        put("use_original", useOriginal)
         exportFolderUri?.let { put("export_folder_uri", it) }
         visualUri?.let { put("visual_uri", it) }
         captionPath?.let { put("caption_path", it) }
@@ -46,7 +48,8 @@ internal data class ClipExportOptions(
             json.optBoolean("fade_in", false),
             json.optBoolean("fade_out", false),
             if (json.has("export_folder_uri")) json.getString("export_folder_uri") else null,
-            ClipVideoRatio.valueOf(json.optString("video_ratio", "ORIGINAL"))
+            ClipVideoRatio.valueOf(json.optString("video_ratio", "ORIGINAL")),
+            json.optBoolean("use_original", false)
         )
     }
 }

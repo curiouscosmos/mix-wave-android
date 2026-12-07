@@ -34,6 +34,18 @@ internal fun resolveDiscourseUrl(value: String?): String? {
     }.getOrNull()
 }
 
+private const val ORIGINAL_KEY_SUFFIX = ":original"
+
+internal fun downloadKey(audioId: String, original: Boolean) =
+    if (original) "$audioId$ORIGINAL_KEY_SUFFIX" else audioId
+
+internal fun downloadFileName(audioId: String, original: Boolean) =
+    if (original) "${audioId}_original.audio" else "$audioId.audio"
+
+internal fun baseAudioIdFromDownloadKey(key: String) = key.removeSuffix(ORIGINAL_KEY_SUFFIX)
+
+internal fun isOriginalDownloadKey(key: String) = key.endsWith(ORIGINAL_KEY_SUFFIX)
+
 enum class DiscourseDownloadState { MISSING, DOWNLOADING, DOWNLOADED, FAILED }
 
 data class DiscourseDownloadProgress(
@@ -59,6 +71,7 @@ class DiscourseDownloadStore(context: Context) {
     private val context = context.applicationContext
     private val manager = context.getSystemService<DownloadManager>()!!
     private val settings = Settings.getInstance(context)
+    private val originalStore = DiscourseOriginalAudioStore(this.context)
     private val reportedFailures = mutableSetOf<Long>()
     private val cache = HashMap<String, Snapshot>()
     private data class Snapshot(val state: DiscourseDownloadState, val progress: DiscourseDownloadProgress)
@@ -66,35 +79,47 @@ class DiscourseDownloadStore(context: Context) {
                                val activeProgress: Map<String, Int> = emptyMap())
     @Volatile private var summaries = emptyMap<String, Summary>()
 
+    private fun resolveOriginal(audio: DiscourseAudio, original: Boolean?): Boolean =
+        (original ?: originalStore.shouldUseOriginal(audio)) && audio.hasOriginalAudio
+
+    private fun keyFor(audio: DiscourseAudio, original: Boolean?): String =
+        downloadKey(audio.id, resolveOriginal(audio, original))
+
     /** Cheap values for row binding. Call [refresh] first; missing entries report as not downloaded. */
-    fun isCached(audio: DiscourseAudio): Boolean =
-        synchronized(cache) { audio.id in cache }
+    fun isCached(audio: DiscourseAudio, original: Boolean? = null): Boolean =
+        synchronized(cache) { keyFor(audio, original) in cache }
 
-    fun cachedState(audio: DiscourseAudio): DiscourseDownloadState =
-        synchronized(cache) { cache[audio.id]?.state } ?: DiscourseDownloadState.MISSING
+    fun cachedState(audio: DiscourseAudio, original: Boolean? = null): DiscourseDownloadState =
+        synchronized(cache) { cache[keyFor(audio, original)]?.state } ?: DiscourseDownloadState.MISSING
 
-    fun cachedProgress(audio: DiscourseAudio): DiscourseDownloadProgress =
-        synchronized(cache) { cache[audio.id]?.progress } ?: DiscourseDownloadProgress(null, DiscourseDownloadState.MISSING)
+    fun cachedProgress(audio: DiscourseAudio, original: Boolean? = null): DiscourseDownloadProgress =
+        synchronized(cache) { cache[keyFor(audio, original)]?.progress } ?: DiscourseDownloadProgress(null, DiscourseDownloadState.MISSING)
 
-    fun state(audio: DiscourseAudio): DiscourseDownloadState = snapshot(audio).state
+    fun state(audio: DiscourseAudio, original: Boolean? = null): DiscourseDownloadState = snapshot(audio, original).state
 
-    fun progress(audio: DiscourseAudio): DiscourseDownloadProgress = snapshot(audio).progress
+    fun progress(audio: DiscourseAudio, original: Boolean? = null): DiscourseDownloadProgress = snapshot(audio, original).progress
 
-    private fun snapshot(audio: DiscourseAudio): Snapshot = synchronized(cache) { cache[audio.id] }
-        ?: compute(audio).also { value -> synchronized(cache) { cache[audio.id] = value } }
+    private fun snapshot(audio: DiscourseAudio, original: Boolean?): Snapshot {
+        val useOriginal = resolveOriginal(audio, original)
+        val key = downloadKey(audio.id, useOriginal)
+        return synchronized(cache) { cache[key] }
+            ?: compute(audio, useOriginal).also { value -> synchronized(cache) { cache[key] = value } }
+    }
 
     /**
      * Recomputes the download state for the supplied tracks on a worker thread, keeping
      * DownloadManager queries off the UI thread. Returns the IDs whose state changed.
      */
-    suspend fun refresh(audios: List<DiscourseAudio>): Set<String> = withContext(Dispatchers.IO) {
+    suspend fun refresh(audios: List<DiscourseAudio>, original: Boolean? = null): Set<String> = withContext(Dispatchers.IO) {
         val changed = mutableSetOf<String>()
         audios.forEach { audio ->
+            val useOriginal = resolveOriginal(audio, original)
+            val key = downloadKey(audio.id, useOriginal)
             // Settled states are only recomputed after invalidation; active downloads keep polling.
-            val previous = synchronized(cache) { cache[audio.id] }
+            val previous = synchronized(cache) { cache[key] }
             if (previous != null && previous.state != DiscourseDownloadState.DOWNLOADING) return@forEach
-            val next = compute(audio)
-            synchronized(cache) { cache[audio.id] = next }
+            val next = compute(audio, useOriginal)
+            synchronized(cache) { cache[key] = next }
             if (previous != next) changed.add(audio.id)
         }
         changed
@@ -104,24 +129,28 @@ class DiscourseDownloadStore(context: Context) {
         synchronized(cache) { cache.values.any { it.state == DiscourseDownloadState.DOWNLOADING } }
 
     fun invalidate(audioId: String? = null): Unit = synchronized(cache) {
-        if (audioId == null) cache.clear() else cache.remove(audioId)
+        if (audioId == null) cache.clear() else {
+            cache.remove(downloadKey(audioId, false))
+            cache.remove(downloadKey(audioId, true))
+        }
     }
 
     fun invalidateDownload(downloadId: Long): Unit = synchronized(cache) {
         downloads().entries.firstOrNull { it.value == downloadId }?.key?.let(cache::remove)
     }
 
-    private fun compute(audio: DiscourseAudio): Snapshot {
-        if (verifiedFile(audio) != null)
+    private fun compute(audio: DiscourseAudio, original: Boolean): Snapshot {
+        if (verifiedFile(audio, original) != null)
             return Snapshot(DiscourseDownloadState.DOWNLOADED, DiscourseDownloadProgress(100, DiscourseDownloadState.DOWNLOADED))
-        val id = downloads()[audio.id]
+        val key = downloadKey(audio.id, original)
+        val id = downloads()[key]
             ?: return Snapshot(DiscourseDownloadState.MISSING, DiscourseDownloadProgress(null, DiscourseDownloadState.MISSING))
         val info = downloadInfo(id)
         if (!info.exists) {
             // The DownloadManager record is gone (restored preferences after a reinstall or
             // system cleanup) but the local file was not usable above. Forget the stale id so
             // the row shows "not downloaded" instead of a permanent failure.
-            forgetDownload(audio.id)
+            forgetDownload(key)
             return Snapshot(DiscourseDownloadState.MISSING, DiscourseDownloadProgress(null, DiscourseDownloadState.MISSING))
         }
         val state = when (info.status) {
@@ -129,21 +158,25 @@ class DiscourseDownloadStore(context: Context) {
             DownloadManager.STATUS_SUCCESSFUL -> DiscourseDownloadState.MISSING
             else -> DiscourseDownloadState.FAILED.also { reportFailure(audio, id, info) }
         }
+        val fallbackSize = if (original) null else audio.fileSize
         val progress = if (state == DiscourseDownloadState.DOWNLOADING)
-            DiscourseDownloadProgress(downloadPercent(info.downloadedBytes, info.totalBytes, audio.fileSize), state)
+            DiscourseDownloadProgress(downloadPercent(info.downloadedBytes, info.totalBytes, fallbackSize), state)
         else DiscourseDownloadProgress(null, state)
         return Snapshot(state, progress)
     }
 
-    private fun forgetDownload(audioId: String) = synchronized(downloadsLock) {
+    private fun forgetDownload(key: String) = synchronized(downloadsLock) {
         val current = downloads()
-        if (audioId !in current) return@synchronized
-        save(current - audioId)
-        saveDownloadDiscourses(downloadDiscourses() - audioId)
+        if (key !in current) return@synchronized
+        save(current - key)
+        saveDownloadDiscourses(downloadDiscourses() - key)
     }
 
-    fun playbackUri(audio: DiscourseAudio): Uri? = verifiedFile(audio)?.let(Uri::fromFile)
-        ?: resolveDiscourseUrl(audio.audioUrl)?.let(Uri::parse)
+    fun playbackUri(audio: DiscourseAudio, original: Boolean? = null): Uri? {
+        val useOriginal = resolveOriginal(audio, original)
+        return verifiedFile(audio, useOriginal)?.let(Uri::fromFile)
+            ?: resolveDiscourseUrl(audio.activeAudioUrl(useOriginal))?.let(Uri::parse)
+    }
 
     /** Cached card counts. Populate with [refreshSummaries] before displaying download indicators. */
     fun downloadedCount(discourseId: String): Int = summaries[discourseId]?.downloaded ?: 0
@@ -161,7 +194,7 @@ class DiscourseDownloadStore(context: Context) {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun summaryChanges() = callbackFlow {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == KEY_DOWNLOADS || key == KEY_DOWNLOAD_DISCOURSES) trySend(Unit)
+            if (key == KEY_DOWNLOADS || key == KEY_DOWNLOAD_DISCOURSES || key == KEY_ORIGINAL_AUDIO_IDS) trySend(Unit)
         }
         settings.registerOnSharedPreferenceChangeListener(listener)
         trySend(Unit)
@@ -190,30 +223,35 @@ class DiscourseDownloadStore(context: Context) {
         val seen = mutableSetOf<String>()
         if (ids.isNotEmpty()) manager.query(DownloadManager.Query().setFilterById(*ids.values.toLongArray()))?.use { cursor ->
             while (cursor.moveToNext()) {
-                val audioId = audioIds[cursor.long(DownloadManager.COLUMN_ID)] ?: continue
-                seen += audioId
-                val discourseId = discourses[audioId].orEmpty()
+                val downloadKey = audioIds[cursor.long(DownloadManager.COLUMN_ID)] ?: continue
+                seen += downloadKey
+                val baseId = baseAudioIdFromDownloadKey(downloadKey)
+                val fileName = downloadFileName(baseId, isOriginalDownloadKey(downloadKey))
+                val discourseId = discourses[downloadKey].orEmpty()
                 val status = cursor.int(DownloadManager.COLUMN_STATUS)
                 val active = status == DownloadManager.STATUS_PENDING || status == DownloadManager.STATUS_RUNNING ||
                     status == DownloadManager.STATUS_PAUSED
                 val downloaded = status == DownloadManager.STATUS_SUCCESSFUL &&
-                    File(directory, "$audioId.audio").let { file -> file.isFile && file.length() > 0L }
+                    File(directory, fileName).let { file -> file.isFile && file.length() > 0L }
                 val previous = next[discourseId] ?: Summary()
                 val percent = if (active) downloadPercent(cursor.long(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR),
                     cursor.long(DownloadManager.COLUMN_TOTAL_SIZE_BYTES), null) ?: 0 else null
-                next[discourseId] = Summary(previous.downloaded + if (downloaded) 1 else 0,
-                    if (downloaded) previous.audioIds + audioId else previous.audioIds,
-                    if (percent != null) previous.activeProgress + (audioId to percent) else previous.activeProgress)
+                val nextIds = if (downloaded) previous.audioIds + baseId else previous.audioIds
+                next[discourseId] = Summary(nextIds.size,
+                    nextIds,
+                    if (percent != null) previous.activeProgress + (baseId to percent) else previous.activeProgress)
             }
         }
         // DownloadManager records can outlive their rows (or disappear while the file stays on
         // disk). Count those files so restored downloads are not reported as missing.
-        (ids.keys - seen).forEach { audioId ->
-            val file = File(directory, "$audioId.audio")
+        (ids.keys - seen).forEach { downloadKey ->
+            val baseId = baseAudioIdFromDownloadKey(downloadKey)
+            val file = File(directory, downloadFileName(baseId, isOriginalDownloadKey(downloadKey)))
             if (!file.isFile || file.length() <= 0L) return@forEach
-            val discourseId = discourses[audioId].orEmpty()
+            val discourseId = discourses[downloadKey].orEmpty()
             val previous = next[discourseId] ?: Summary()
-            next[discourseId] = Summary(previous.downloaded + 1, previous.audioIds + audioId, previous.activeProgress)
+            val nextIds = previous.audioIds + baseId
+            next[discourseId] = Summary(nextIds.size, nextIds, previous.activeProgress)
         }
         return next
     }
@@ -221,27 +259,29 @@ class DiscourseDownloadStore(context: Context) {
     fun isFullyDownloaded(discourseId: String, totalTracks: Int) =
         totalTracks > 0 && downloadedCount(discourseId) >= totalTracks
 
-    fun download(audio: DiscourseAudio): Boolean = synchronized(downloadsLock) {
+    fun download(audio: DiscourseAudio, original: Boolean? = null): Boolean = synchronized(downloadsLock) {
+        val useOriginal = resolveOriginal(audio, original)
+        val key = downloadKey(audio.id, useOriginal)
         // A settled cache entry can outlive a file deleted outside the app.
-        invalidate(audio.id)
-        if (!shouldEnqueue(state(audio))) return@synchronized true
-        val url = resolveDiscourseUrl(audio.audioUrl) ?: return@synchronized false.also {
+        synchronized(cache) { cache.remove(key) }
+        if (!shouldEnqueue(state(audio, useOriginal))) return@synchronized true
+        val url = resolveDiscourseUrl(audio.activeAudioUrl(useOriginal)) ?: return@synchronized false.also {
             ErrorReporter.error(TAG, "Cannot resolve download URL for track ${audio.id} (${audio.title})")
         }
-        remove(audio)
+        remove(audio, useOriginal)
         val request = DownloadManager.Request(Uri.parse(url))
             .setTitle(audio.title)
             .setDescription(audio.discourseName)
             .setAllowedNetworkTypes(DownloadManager.Request.NETWORK_MOBILE or DownloadManager.Request.NETWORK_WIFI)
-            .setDestinationInExternalFilesDir(context, "discourses", fileName(audio))
+            .setDestinationInExternalFilesDir(context, "discourses", fileName(audio, useOriginal))
         audio.mimeType?.let(request::setMimeType)
         val id = runCatching { manager.enqueue(request) }
             .onFailure { ErrorReporter.error(TAG, "Failed to enqueue track ${audio.id} (${audio.title})", it) }
             .getOrNull() ?: return@synchronized false
-        save(downloads() + (audio.id to id))
-        saveDownloadDiscourses(downloadDiscourses() + (audio.id to audio.discourseId))
+        save(downloads() + (key to id))
+        saveDownloadDiscourses(downloadDiscourses() + (key to audio.discourseId))
         synchronized(cache) {
-            cache[audio.id] = Snapshot(
+            cache[key] = Snapshot(
                 DiscourseDownloadState.DOWNLOADING,
                 DiscourseDownloadProgress(null, DiscourseDownloadState.DOWNLOADING)
             )
@@ -249,38 +289,44 @@ class DiscourseDownloadStore(context: Context) {
         true
     }
 
-    fun cancel(audio: DiscourseAudio) = remove(audio)
+    fun cancel(audio: DiscourseAudio, original: Boolean? = null) = remove(audio, original)
 
-    fun remove(audio: DiscourseAudio) = synchronized(downloadsLock) {
+    fun remove(audio: DiscourseAudio, original: Boolean? = null) = synchronized(downloadsLock) {
+        val useOriginal = resolveOriginal(audio, original)
+        val key = downloadKey(audio.id, useOriginal)
         val current = downloads().toMutableMap()
-        current.remove(audio.id)?.let { manager.remove(it) }
-        file(audio).delete()
+        current.remove(key)?.let { manager.remove(it) }
+        file(audio, useOriginal).delete()
         save(current)
-        saveDownloadDiscourses(downloadDiscourses() - audio.id)
-        synchronized(cache) { cache[audio.id] = Snapshot(DiscourseDownloadState.MISSING, DiscourseDownloadProgress(null, DiscourseDownloadState.MISSING)) }
+        saveDownloadDiscourses(downloadDiscourses() - key)
+        synchronized(cache) { cache[key] = Snapshot(DiscourseDownloadState.MISSING, DiscourseDownloadProgress(null, DiscourseDownloadState.MISSING)) }
     }
 
-    fun verifiedFile(audio: DiscourseAudio): File? {
-        val file = file(audio)
+    fun verifiedFile(audio: DiscourseAudio, original: Boolean? = null): File? {
+        val useOriginal = resolveOriginal(audio, original)
+        val file = file(audio, useOriginal)
         val length = file.takeIf(File::isFile)?.length() ?: return null
         if (length <= 0L) return null
-        val info = downloads()[audio.id]?.let(::downloadInfo)
+        val key = downloadKey(audio.id, useOriginal)
+        val info = downloads()[key]?.let(::downloadInfo)
         // A successful DownloadManager record is authoritative even if the API's size changed.
         if (info != null && info.exists && info.status == DownloadManager.STATUS_SUCCESSFUL) return file
         // An active download writes directly into the destination, so it is not complete yet.
         if (info != null && info.exists && info.status != DownloadManager.STATUS_FAILED) return null
         // No usable record (restored preferences, system cleanup, or a failed record) or a
         // record for a failed download: accept the file when its size matches the API value.
-        return file.takeIf { matchesExpectedSize(audio, length) }
+        return file.takeIf { matchesExpectedSize(audio, length, useOriginal) }
     }
 
-    private fun matchesExpectedSize(audio: DiscourseAudio, length: Long): Boolean {
+    private fun matchesExpectedSize(audio: DiscourseAudio, length: Long, original: Boolean): Boolean {
+        if (original) return true
         val expected = audio.fileSize ?: return true
         return expected <= 0L || expected == length
     }
 
-    private fun file(audio: DiscourseAudio) = File(context.getExternalFilesDir("discourses") ?: context.filesDir, fileName(audio))
-    private fun fileName(audio: DiscourseAudio) = "${audio.id}.audio"
+    private fun file(audio: DiscourseAudio, original: Boolean) =
+        File(context.getExternalFilesDir("discourses") ?: context.filesDir, fileName(audio, original))
+    private fun fileName(audio: DiscourseAudio, original: Boolean) = downloadFileName(audio.id, original)
 
     private fun reportFailure(audio: DiscourseAudio, id: Long, info: DownloadInfo) {
         if (!reportedFailures.add(id)) return

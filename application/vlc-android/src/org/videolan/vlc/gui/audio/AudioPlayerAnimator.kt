@@ -293,9 +293,11 @@ internal class AudioPlayerAnimator : IAudioPlayerAnimator, LifecycleObserver {
         binding.expandedActions?.alpha = slideOffset
         binding.bookmarkStampContainer.alpha = slideOffset
         if (binding.expandedActions == null) {
+            binding.playerOriginalAudio.alpha = slideOffset * if (binding.playerOriginalAudio.isEnabled) 1f else 0.4f
             binding.playerClip.alpha = slideOffset
             binding.playerBookmark.alpha = slideOffset * if (binding.playerBookmark.isEnabled) 1f else 0.4f
             val actionsVisibility = if (showCover && slideOffset > 0F) View.VISIBLE else View.GONE
+            binding.playerOriginalAudio.visibility = actionsVisibility
             binding.playerClip.visibility = actionsVisibility
             binding.playerBookmark.visibility = actionsVisibility
             binding.root.findViewById<View>(R.id.player_download).visibility = actionsVisibility

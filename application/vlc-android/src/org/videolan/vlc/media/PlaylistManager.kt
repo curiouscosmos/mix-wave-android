@@ -96,6 +96,8 @@ import org.videolan.vlc.discourse.DiscoursePlaybackStore
 import org.videolan.vlc.discourse.DiscoursePlaybackIds
 import org.videolan.vlc.discourse.DiscourseRepository
 import org.videolan.vlc.discourse.DiscourseDownloadStore
+import org.videolan.vlc.discourse.DiscourseOriginalAudioStore
+import org.videolan.vlc.discourse.activeAudioUrl
 import org.videolan.vlc.discourse.discourseAudioSnapshot
 import org.videolan.vlc.discourse.resolveDiscourseUrl
 import org.videolan.vlc.discourse.restoreDiscourseMetadata
@@ -605,8 +607,9 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
                 || mw.hasFlag(MediaWrapper.MEDIA_FORCE_AUDIO)) {
             var uri = withContext(Dispatchers.IO) {
                 val audio = mw.discourseAudioSnapshot()
+                val useOriginal = audio != null && DiscourseOriginalAudioStore(ctx).shouldUseOriginal(audio)
                 val source = if (audio == null) mw.uri else if (player.hasRenderer)
-                    resolveDiscourseUrl(audio.audioUrl)?.toUri() else DiscourseDownloadStore(ctx).playbackUri(audio)
+                    resolveDiscourseUrl(audio.activeAudioUrl(useOriginal))?.toUri() else DiscourseDownloadStore(ctx).playbackUri(audio, useOriginal)
                 FileUtils.getUri(source)?.takeUnless { resolved ->
                     resolved.scheme == "file" && resolved.path?.let { !java.io.File(it).isFile } != false
                 }

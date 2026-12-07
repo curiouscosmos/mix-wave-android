@@ -104,6 +104,13 @@ internal fun MediaWrapper.updateCaptionSnapshot(audio: DiscourseAudio) {
     tag = "$DISCOURSE_TAG_PREFIX${updated.discourseId}$DISCOURSE_TAG_SEPARATOR${updated.id}$DISCOURSE_TAG_SEPARATOR${playbackAudioAdapter.toJson(updated)}"
 }
 
+internal fun MediaWrapper.updateOriginalAudioSnapshot(audio: DiscourseAudio) {
+    val previous = discourseAudioSnapshot() ?: return
+    if (previous.id != audio.id || previous.audioUrlOriginal == audio.audioUrlOriginal) return
+    val updated = previous.copy(audioUrlOriginal = audio.audioUrlOriginal)
+    tag = "$DISCOURSE_TAG_PREFIX${updated.discourseId}$DISCOURSE_TAG_SEPARATOR${updated.id}$DISCOURSE_TAG_SEPARATOR${playbackAudioAdapter.toJson(updated)}"
+}
+
 /**
  * Saved queues store downloaded tracks as local file URIs, so a rebuilt wrapper gets the file
  * name (the API UUID) as its title. Restore the metadata captured in the discourse tag.

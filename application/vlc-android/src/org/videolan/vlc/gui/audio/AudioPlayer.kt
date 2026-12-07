@@ -25,6 +25,9 @@ import org.videolan.vlc.discourse.discoursePlaybackIds
 import org.videolan.vlc.discourse.discourseAudioSnapshot
 import org.videolan.vlc.discourse.DiscourseDownloadStore
 import org.videolan.vlc.discourse.DiscourseDownloadState
+import org.videolan.vlc.discourse.DiscourseOriginalAudioStore
+import org.videolan.vlc.discourse.hasOriginalAudio
+import org.videolan.vlc.discourse.updateOriginalAudioSnapshot
 
 import android.Manifest
 import android.annotation.TargetApi
@@ -170,6 +173,10 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
     private var clipEditor: ClipEditor? = null
     private var captions: PlayerCaptions? = null
     private var audioBoostToast: android.widget.Toast? = null
+    private var originalAudioToast: android.widget.Toast? = null
+    private var originalHydrationJob: Job? = null
+    private val attemptedOriginalHydrationIds = mutableSetOf<String>()
+    private val originalAudioStore by lazy { DiscourseOriginalAudioStore(requireContext()) }
     private var captionSlideOffset = 0f
     internal fun openCaptionsForClip() { captions?.openForClip() }
     internal fun refreshCaptionRange() { captions?.render() }
@@ -286,6 +293,15 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 bookmarkStore.state.collect { updateBookmarkUi() }
+            }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                originalAudioStore.preferredIds.collect {
+                    updateOriginalAudio()
+                    updateTrackDownload()
+                    clipEditor?.update()
+                }
             }
         }
         viewLifecycleOwner.lifecycleScope.launch {
@@ -427,6 +443,24 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
         binding.playerAddPlaylist?.setOnClickListener {
             playlistModel.currentMediaWrapper?.let { requireActivity().addToPlaylist(listOf(it)) }
         }
+        binding.playerOriginalAudio.setOnClickListener {
+            val audio = playlistModel.currentMediaWrapper?.discourseAudioSnapshot() ?: return@setOnClickListener
+            if (!audio.hasOriginalAudio) return@setOnClickListener
+            val next = !originalAudioStore.isOriginalPreferred(audio.id)
+            originalAudioStore.setOriginalPreferred(audio.id, next)
+            if (next) originalAudioStore.reportSwitchOnce(requireContext(), audio.id)
+            playlistModel.service?.switchDiscourseAudioSource(next)
+            updateOriginalAudio()
+            refreshTrackDownload(audio, force = true)
+            updateTrackDownload()
+            clipEditor?.update()
+            originalAudioToast?.cancel()
+            originalAudioToast = android.widget.Toast.makeText(
+                requireContext(),
+                if (next) R.string.player_original_audio_on else R.string.player_original_audio_off,
+                android.widget.Toast.LENGTH_SHORT
+            ).also { it.show() }
+        }
         binding.root.findViewById<View>(R.id.player_download).setOnClickListener { button ->
             val audio = playlistModel.currentMediaWrapper?.discourseAudioSnapshot() ?: return@setOnClickListener
             try {
@@ -527,6 +561,10 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
         clipEditor = null
         audioBoostToast?.cancel()
         audioBoostToast = null
+        originalAudioToast?.cancel()
+        originalAudioToast = null
+        originalHydrationJob?.cancel()
+        originalHydrationJob = null
         super.onDestroyView()
     }
 
@@ -833,9 +871,10 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
     private var wasPlaying = true
     private fun refreshTrackDownload(audio: org.videolan.vlc.discourse.DiscourseAudio, force: Boolean = false) {
         if (view == null) return
+        val refreshKey = "${audio.id}|${originalAudioStore.shouldUseOriginal(audio)}"
         if (!force && trackDownloads.isCached(audio) && trackDownloads.cachedState(audio) != DiscourseDownloadState.DOWNLOADING) return
-        if (!force && trackDownloadRefreshJob?.isActive == true && trackDownloadRefreshId == audio.id) return
-        trackDownloadRefreshId = audio.id
+        if (!force && trackDownloadRefreshJob?.isActive == true && trackDownloadRefreshId == refreshKey) return
+        trackDownloadRefreshId = refreshKey
         trackDownloadRefreshJob?.cancel()
         trackDownloadRefreshJob = viewLifecycleOwner.lifecycleScope.launch {
             val previous = trackDownloads.cachedProgress(audio)
@@ -857,7 +896,7 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
         val spinner = button.findViewById<android.widget.ProgressBar>(R.id.player_download_spinner)
         val audio = playlistModel.currentMediaWrapper?.discourseAudioSnapshot()
         if (audio != null && !trackDownloads.isCached(audio)) refreshTrackDownload(audio)
-        val progress = audio?.let(trackDownloads::cachedProgress)
+        val progress = audio?.let { trackDownloads.cachedProgress(it) }
         val downloading = progress?.state == DiscourseDownloadState.DOWNLOADING
         button.isEnabled = audio != null
         button.alpha = if (audio != null) 1f else 0.4f
@@ -906,9 +945,56 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
         }
     }
 
+    private fun hydrateOriginalAudioIfMissing(audio: org.videolan.vlc.discourse.DiscourseAudio) {
+        if (audio.audioUrlOriginal != null || !attemptedOriginalHydrationIds.add(audio.id)) return
+        originalHydrationJob?.cancel()
+        originalHydrationJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val fresh = discourseRepository.getDiscourseAudios(audio.discourseId)
+                    .data.firstOrNull { it.id == audio.id } ?: return@launch
+                if (!fresh.hasOriginalAudio) return@launch
+                val currentMedia = playlistModel.currentMediaWrapper ?: return@launch
+                if (currentMedia.discourseAudioSnapshot()?.id != audio.id) return@launch
+                currentMedia.updateOriginalAudioSnapshot(fresh)
+                updateOriginalAudio()
+                if (originalAudioStore.shouldUseOriginal(fresh)) {
+                    playlistModel.service?.switchDiscourseAudioSource(true)
+                    refreshTrackDownload(fresh, force = true)
+                    updateTrackDownload()
+                    clipEditor?.update()
+                }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Keep cached state if offline or unavailable.
+            }
+        }
+    }
+
+    private fun updateOriginalAudio() {
+        if (view == null) return
+        val audio = playlistModel.currentMediaWrapper?.discourseAudioSnapshot()
+        if (audio != null && audio.audioUrlOriginal == null) hydrateOriginalAudioIfMissing(audio)
+        val available = audio?.hasOriginalAudio == true
+        val active = available && originalAudioStore.shouldUseOriginal(audio!!)
+        binding.playerOriginalAudio.apply {
+            isEnabled = available
+            isSelected = active
+            alpha = if (available) 1f else 0.4f
+            contentDescription = context.getString(
+                when {
+                    active -> R.string.player_original_audio_on
+                    available -> R.string.player_original_audio_label
+                    else -> R.string.player_original_audio_unavailable
+                }
+            )
+        }
+    }
+
     private fun updatePlayerActions() {
         val ctx = context ?: return
         updateAudioBoost()
+        updateOriginalAudio()
         captions?.update()
         clipEditor?.update()
         updateTrackDownload()

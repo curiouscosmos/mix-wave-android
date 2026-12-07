@@ -697,9 +697,17 @@
                 app:layout_constraintBottom_toTopOf="@id/clip_controls"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintEnd_toStartOf="@id/guideline14" />
+        <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/player_original_audio" android:scaleType="fitCenter"
+                android:layout_width="64dp" android:layout_height="64dp" android:padding="18dp"
+                android:contentDescription="@string/player_original_audio_label" android:src="@drawable/ic_player_original_audio" android:focusable="true" android:clickable="true" android:visibility="gone"
+                android:background="@drawable/clip_action_background"
+                app:layout_constraintStart_toStartOf="@id/guideline14" app:layout_constraintEnd_toStartOf="@id/player_download"
+                app:layout_constraintHorizontal_chainStyle="packed" app:layout_goneMarginBottom="48dp"
+                app:layout_constraintBottom_toTopOf="@id/clip_controls"
+                app:tint="@color/player_clip_action_tint" />
         <include android:id="@+id/player_download" layout="@layout/player_track_download"
                 android:layout_width="64dp" android:layout_height="64dp" android:visibility="gone"
-                app:layout_constraintStart_toStartOf="@id/guideline14" app:layout_constraintEnd_toStartOf="@id/player_bookmark"
+                app:layout_constraintStart_toEndOf="@id/player_original_audio" app:layout_constraintEnd_toStartOf="@id/player_bookmark"
                 app:layout_constraintHorizontal_chainStyle="packed" app:layout_goneMarginBottom="48dp"
                 app:layout_constraintBottom_toTopOf="@id/clip_controls" />
         <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/player_bookmark" android:scaleType="fitCenter"

@@ -86,6 +86,12 @@ interface DiscourseApi {
     @PUT("discourse-audios/{id}/like")
     suspend fun likeDiscourseAudio(@Path("id") id: String, @Body body: LikeRequest): LikeResponse
 
+    @PUT("switch/{audio_track_id}/{user_id}")
+    suspend fun recordOriginalSwitch(
+        @Path("audio_track_id") audioTrackId: String,
+        @Path("user_id") userId: String
+    ): retrofit2.Response<ResponseBody>
+
     @POST("stats")
     suspend fun recordStats(@Body body: StatsRequest): StatsResponse
 

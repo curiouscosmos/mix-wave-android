@@ -36,6 +36,7 @@ data class DiscourseAudio(
     val language: String,
     val title: String,
     @Json(name = "audio_url") val audioUrl: String,
+    @Json(name = "audio_url_original") val audioUrlOriginal: String? = null,
     @Json(name = "duration_seconds") val durationSeconds: Double?,
     @Json(name = "file_size") val fileSize: Long?,
     @Json(name = "mime_type") val mimeType: String?,
@@ -47,6 +48,12 @@ data class DiscourseAudio(
     @Json(name = "has_cc") val hasCc: Boolean? = false,
     @Json(name = "cc_path") val ccPath: String? = null
 )
+
+val DiscourseAudio.hasOriginalAudio: Boolean
+    get() = !audioUrlOriginal.isNullOrBlank() && resolveDiscourseUrl(audioUrlOriginal) != null
+
+fun DiscourseAudio.activeAudioUrl(useOriginal: Boolean): String =
+    if (useOriginal && hasOriginalAudio) audioUrlOriginal!! else audioUrl
 
 data class PageResponse<T>(val data: List<T>, val meta: PaginationMeta)
 

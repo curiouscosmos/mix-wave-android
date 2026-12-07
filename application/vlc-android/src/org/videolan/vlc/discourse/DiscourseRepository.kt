@@ -342,6 +342,22 @@ class DiscourseRepository(
         statsStore.markSent(discourseId, audioId)
     }
 
+    suspend fun reportOriginalSwitch(audioId: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val response = api.recordOriginalSwitch(audioId, userId)
+            response.body()?.close()
+            if (!response.isSuccessful) {
+                ErrorReporter.error("DiscourseRepository", "Original switch failed: HTTP ${response.code()}")
+            }
+            response.isSuccessful
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            ErrorReporter.error("DiscourseRepository", "Original switch request failed", error)
+            false
+        }
+    }
+
     val likedDiscourses: Set<String>
         get() = likesStore.state.value.discourseIds
 

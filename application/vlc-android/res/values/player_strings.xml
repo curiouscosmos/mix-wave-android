@@ -9,4 +9,8 @@
     <string name="player_audio_boost_level_1">Audio Boost: Level 1</string>
     <string name="player_audio_boost_level_2">Audio Boost: Level 2</string>
     <string name="player_audio_boost_level_3">Audio Boost: Level 3</string>
+    <string name="player_original_audio_label">Original audio</string>
+    <string name="player_original_audio_on">Original audio</string>
+    <string name="player_original_audio_off">Cleaned audio</string>
+    <string name="player_original_audio_unavailable">Original audio is unavailable for this track</string>
 </resources>

@@ -184,6 +184,10 @@ import org.videolan.vlc.gui.video.PopupManager
 import org.videolan.vlc.gui.video.VideoPlayerActivity
 import org.videolan.vlc.discourse.DiscourseRepository
 import org.videolan.vlc.discourse.DiscourseDownloadStore
+import org.videolan.vlc.discourse.DiscourseOriginalAudioStore
+import org.videolan.vlc.discourse.activeAudioUrl
+import org.videolan.vlc.discourse.hasOriginalAudio
+import org.videolan.vlc.discourse.resolveDiscourseUrl
 import org.videolan.vlc.discourse.discourseAudioSnapshot
 import org.videolan.vlc.discourse.discoursePlaybackIds
 import org.videolan.vlc.discourse.configureDiscourseInput
@@ -336,13 +340,15 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         val input = native.media ?: return
         val remote = try { input.uri.scheme in listOf("http", "https") } finally { input.release() }
         if (!remote) return
+        val useOriginal = DiscourseOriginalAudioStore(this).shouldUseOriginal(audio)
         val session = offlineHandoffSession
         offlineHandoffJob = lifecycleScope.launch {
             try {
-                val file = withContext(Dispatchers.IO) { DiscourseDownloadStore(this@PlaybackService).verifiedFile(audio) } ?: return@launch
-                val attempt = "${audio.id}|${file.path}|${file.lastModified()}|${file.length()}"
+                val file = withContext(Dispatchers.IO) { DiscourseDownloadStore(this@PlaybackService).verifiedFile(audio, useOriginal) } ?: return@launch
+                val attempt = "${audio.id}|$useOriginal|${file.path}|${file.lastModified()}|${file.length()}"
                 if (session !== offlineHandoffSession || currentMediaWrapper !== current || native !== mediaplayer ||
                     generation != playlistManager.player.inputGeneration ||
+                    DiscourseOriginalAudioStore(this@PlaybackService).shouldUseOriginal(audio) != useOriginal ||
                     offlineHandoffAttempt == attempt || hasRenderer() || isVideoPlaying || (!isPlaying && !isPaused)) return@launch
                 val media = mediaFactory.getFromUri(VLCInstance.getInstance(this@PlaybackService), Uri.fromFile(file))
                 current.configureDiscourseInput(media)
@@ -362,6 +368,54 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
                 ErrorReporter.error("PlaybackService", "Cannot switch to downloaded discourse", error)
             } catch (error: LinkageError) {
                 ErrorReporter.error("PlaybackService", "Cannot switch to downloaded discourse", error)
+            }
+        }
+    }
+
+    /** Switches the currently loaded discourse track between cleaned and original audio at the current timestamp. */
+    @MainThread
+    fun switchDiscourseAudioSource(useOriginal: Boolean) {
+        if (isVideoPlaying) return
+        val current = currentMediaWrapper ?: return
+        val audio = current.discourseAudioSnapshot() ?: return
+        if (useOriginal && !audio.hasOriginalAudio) return
+        offlineHandoffJob?.cancel()
+        offlineHandoffAttempt = null
+        val session = offlineHandoffSession
+        val native = mediaplayer
+        val generation = playlistManager.player.inputGeneration
+        offlineHandoffJob = lifecycleScope.launch {
+            try {
+                val uri = withContext(Dispatchers.IO) {
+                    if (hasRenderer()) resolveDiscourseUrl(audio.activeAudioUrl(useOriginal))?.let(Uri::parse)
+                    else DiscourseDownloadStore(this@PlaybackService).playbackUri(audio, useOriginal)
+                } ?: return@launch
+                if (session !== offlineHandoffSession || currentMediaWrapper !== current) return@launch
+                val media = mediaFactory.getFromUri(VLCInstance.getInstance(this@PlaybackService), uri)
+                current.configureDiscourseInput(media)
+                val replaced = try {
+                    playlistManager.player.replaceAudioSource(media) {
+                        (session === offlineHandoffSession && currentMediaWrapper === current && native === mediaplayer &&
+                            generation == playlistManager.player.inputGeneration).also {
+                            if (it) pauseListening()
+                        }
+                    }
+                } finally {
+                    media.release()
+                }
+                if (!replaced && session === offlineHandoffSession && currentMediaWrapper === current) {
+                    val index = playlistManager.currentIndex
+                    if (index >= 0) {
+                        current.time = getTime().coerceAtLeast(0L)
+                        playlistManager.playIndex(index)
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                ErrorReporter.error("PlaybackService", "Cannot switch discourse audio variant", error)
+            } catch (error: LinkageError) {
+                ErrorReporter.error("PlaybackService", "Cannot switch discourse audio variant", error)
             }
         }
     }

@@ -91,14 +91,15 @@ class DiscourseClipService : Service() {
                     }
                     require(range.startMs >= 0 && range.endMs - range.startMs >= 1_000)
                     val downloads = DiscourseDownloadStore(this@DiscourseClipService)
-                    if (processing) check(downloads.verifiedFile(audio) != null) { "Offline discourse is no longer available" }
-                    check(downloads.download(audio)) { "Cannot download source" }
-                    var source = downloads.verifiedFile(audio)
+                    val useOriginal = options.useOriginal && audio.hasOriginalAudio
+                    if (processing) check(downloads.verifiedFile(audio, useOriginal) != null) { "Offline discourse is no longer available" }
+                    check(downloads.download(audio, useOriginal)) { "Cannot download source" }
+                    var source = downloads.verifiedFile(audio, useOriginal)
                     var lastPercent: Int? = Int.MIN_VALUE
                     while (source == null) {
                         ensureActive()
-                        downloads.refresh(listOf(audio))
-                        val progress = downloads.progress(audio)
+                        downloads.refresh(listOf(audio), useOriginal)
+                        val progress = downloads.progress(audio, useOriginal)
                         check(progress.state != DiscourseDownloadState.FAILED) { "Source download failed" }
                         if (progress.percent != lastPercent) {
                             lastPercent = progress.percent
@@ -106,7 +107,7 @@ class DiscourseClipService : Service() {
                             notifications.notify(NOTIFICATION, notification(getString(R.string.clip_downloading_source), progress.percent).build())
                         }
                         delay(if (progress.percent == null) 2_500L else 1_000L)
-                        source = downloads.verifiedFile(audio)
+                        source = downloads.verifiedFile(audio, useOriginal)
                     }
                     wakeLock.acquire(10 * 60 * 1_000L)
                     val temporary = File(cacheDir, "discourse-clip-export.tmp")

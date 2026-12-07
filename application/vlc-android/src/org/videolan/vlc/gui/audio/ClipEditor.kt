@@ -11,6 +11,7 @@ import androidx.core.view.isVisible
 import androidx.appcompat.app.AlertDialog
 import org.videolan.vlc.discourse.DiscourseDownloadStore
 import org.videolan.vlc.discourse.DiscourseDownloadState
+import org.videolan.vlc.discourse.DiscourseOriginalAudioStore
 import org.videolan.vlc.R
 import org.videolan.vlc.PlaybackService
 import org.videolan.vlc.databinding.AudioPlayerBinding
@@ -29,6 +30,7 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
     private val start: EditText = controls.findViewById(R.id.clip_start)
     private val end: EditText = controls.findViewById(R.id.clip_end)
     private var audioId: String? = saved?.getString("clip_audio")
+    private var usingOriginal: Boolean = saved?.getBoolean("clip_original") == true
     private var range: ClipRange? = if (saved?.getBoolean("clip_open") == true)
         ClipRange(saved.getLong("clip_start"), saved.getLong("clip_end")) else null
     private var duration = 0L
@@ -36,6 +38,7 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
     val selection get() = range
     val isOpen get() = range != null
     private val downloads = DiscourseDownloadStore(player.requireContext())
+    private val originalStore = DiscourseOriginalAudioStore(player.requireContext())
     private var pendingPosition: Long? = if (saved?.getBoolean("clip_pending") == true) saved.getLong("clip_position") else null
     private var awaitingDownload = saved?.getBoolean("clip_awaiting_download") == true
     private var pendingRange: ClipRange? = if (saved?.getBoolean("clip_history_pending") == true)
@@ -81,9 +84,10 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
                 return@setOnClickListener
             }
             val audio = player.playlistModel.currentMediaWrapper?.discourseAudioSnapshot() ?: return@setOnClickListener
+            val activeOriginal = originalStore.shouldUseOriginal(audio)
             val position = player.playlistModel.progress.value?.time
                 ?: binding.timeline.progress.toLong().coerceAtLeast(0L)
-            if (downloads.verifiedFile(audio) == null) {
+            if (downloads.verifiedFile(audio, activeOriginal) == null) {
                 requestDownload(position)
                 return@setOnClickListener
             }
@@ -131,8 +135,9 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
             if (!commitTimes()) return@setOnClickListener
             finishEditing()
             val audio = player.playlistModel.currentMediaWrapper?.discourseAudioSnapshot() ?: return@setOnClickListener
+            val activeOriginal = originalStore.shouldUseOriginal(audio)
             val selected = range ?: return@setOnClickListener
-            if (downloads.verifiedFile(audio) == null) {
+            if (downloads.verifiedFile(audio, activeOriginal) == null) {
                 range = null
                 requestDownload(selected.startMs)
                 render()
@@ -141,7 +146,7 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
             val mixer = service.mixerMedia?.takeIf { service.mixerEnabled }?.let {
                 ClipMixerOptions(it.uri.toString(), it.title ?: it.uri.lastPathSegment.orEmpty(), service.mixerVolume, service.mixerLoop)
             }
-            val options = ClipExportOptions(mixer = mixer)
+            val options = ClipExportOptions(mixer = mixer, useOriginal = activeOriginal)
             if (player.parentFragmentManager.findFragmentByTag("clip_download") == null)
                 ClipDownloadDialog.newInstance(audio, selected, options).show(player.parentFragmentManager, "clip_download")
         }
@@ -161,8 +166,9 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
                 downloadPrompt = null
                 awaitingDownload = false
                 if (player.playlistModel.currentMediaWrapper?.discourseAudioSnapshot()?.id != audio.id) return@setPositiveButton
+                val activeOriginal = originalStore.shouldUseOriginal(audio)
                 player.playlistModel.service?.pause()
-                if (downloads.download(audio)) {
+                if (downloads.download(audio, activeOriginal)) {
                     pendingPosition = position
                     update()
                 } else {
@@ -221,14 +227,15 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
         // Activity recreation can render before the playback service reconnects.
         if (media == null) { binding.playerClip.isEnabled = false; render(); return }
         val audio = media?.discourseAudioSnapshot()
+        val activeOriginal = audio != null && originalStore.shouldUseOriginal(audio)
         val length = player.playlistModel.progress.value?.length?.takeIf { it > 0 }
             ?: media?.length?.takeIf { it > 0 } ?: audio?.durationSeconds?.times(1_000)?.toLong() ?: 0
-        if (audioId == audio?.id && duration == length && pendingPosition == null &&
+        if (audioId == audio?.id && usingOriginal == activeOriginal && duration == length && pendingPosition == null &&
             pendingRange == null && pendingHistoryRestore == null) {
             syncPreviewPolling()
             return
         }
-        if (audioId != audio?.id) {
+        if (audioId != audio?.id || usingOriginal != activeOriginal) {
             startActive = true
             range = null
             pendingPosition = null
@@ -237,6 +244,7 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
             downloadPrompt?.dismiss()
             downloadPrompt = null
             audioId = audio?.id
+            usingOriginal = activeOriginal
         }
         duration = length
         pendingHistoryRestore?.let { (targetId, targetRange) ->
@@ -249,7 +257,7 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
         pendingPosition?.let { position ->
             if (awaitingDownload) {
                 if (downloadPrompt?.isShowing != true) requestDownload(position)
-            } else if (audio != null && downloads.verifiedFile(audio) != null && duration >= 1_000) {
+            } else if (audio != null && downloads.verifiedFile(audio, activeOriginal) != null && duration >= 1_000) {
                 player.playlistModel.service?.pause()
                 val restored = pendingRange
                 range = restored?.takeIf { it.isValid(duration) } ?: if (restored == null) ClipRange.initial(position, duration) else null
@@ -260,7 +268,7 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
                 } else if (restored != null) UiTools.snacker(player.requireActivity(), R.string.clip_invalid)
                 pendingRange = null
                 pendingPosition = null
-            } else if (audio == null || downloads.state(audio) != DiscourseDownloadState.DOWNLOADING) {
+            } else if (audio == null || downloads.state(audio, activeOriginal) != DiscourseDownloadState.DOWNLOADING) {
                 pendingPosition = null
                 pendingRange = null
                 UiTools.snacker(player.requireActivity(), R.string.discourse_download_failed)
@@ -324,6 +332,7 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
         pendingRange?.let { out.putLong("clip_history_start", it.startMs); out.putLong("clip_history_end", it.endMs) }
         out.putBoolean("clip_start_active", startActive)
         out.putString("clip_audio", audioId)
+        out.putBoolean("clip_original", usingOriginal)
         out.putBoolean("clip_pending", pendingPosition != null)
         out.putBoolean("clip_awaiting_download", awaitingDownload)
         pendingPosition?.let { out.putLong("clip_position", it) }
@@ -364,8 +373,9 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
             return
         }
         val audio = currentAudio
+        val activeOriginal = originalStore.shouldUseOriginal(audio)
         startActive = true
-        if (downloads.verifiedFile(audio) == null) {
+        if (downloads.verifiedFile(audio, activeOriginal) == null) {
             pendingRange = selected
             requestDownload(selected.startMs)
             return
