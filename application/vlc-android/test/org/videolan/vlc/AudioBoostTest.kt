@@ -20,12 +20,12 @@ class AudioBoostTest {
     }
 
     @Test
-    fun mapsBoostLevelsToExpectedLibVlcVolumes() {
-        assertEquals(100, PlaybackService.boostVolumeForLevel(0))
-        assertEquals(135, PlaybackService.boostVolumeForLevel(1))
-        assertEquals(170, PlaybackService.boostVolumeForLevel(2))
-        assertEquals(200, PlaybackService.boostVolumeForLevel(3))
-        assertEquals(100, PlaybackService.boostVolumeForLevel(-1))
-        assertEquals(200, PlaybackService.boostVolumeForLevel(10))
+    fun mapsBoostLevelsToExpectedPreAmpDb() {
+        assertEquals(0f, PlaybackService.boostPreAmpDbForLevel(0), 0.001f)
+        assertEquals(6f, PlaybackService.boostPreAmpDbForLevel(1), 0.001f)
+        assertEquals(12f, PlaybackService.boostPreAmpDbForLevel(2), 0.001f)
+        assertEquals(18f, PlaybackService.boostPreAmpDbForLevel(3), 0.001f)
+        assertEquals(0f, PlaybackService.boostPreAmpDbForLevel(-1), 0.001f)
+        assertEquals(18f, PlaybackService.boostPreAmpDbForLevel(10), 0.001f)
     }
 }

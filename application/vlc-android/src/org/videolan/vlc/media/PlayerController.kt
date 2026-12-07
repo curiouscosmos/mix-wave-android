@@ -42,6 +42,7 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
     private val slaveRepository by lazy { SlaveRepository.getInstance(context) }
 
     private var currentEqualizer: MediaPlayer.Equalizer? = null
+    private var audioBoostDb: Float = 0f
     var mediaplayer = newMediaPlayer()
         private set
     var switchToVideo = false
@@ -136,6 +137,8 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
             if (Settings.getInstance(context).getBoolean(KEY_EQUALIZER_ENABLED, false)) withContext(Dispatchers.IO) {
                 val repository = EqualizerRepository.getInstance(context)
                 setEqualizer(repository.getCurrentEqualizer(context).getEqualizer())
+            } else if (audioBoostDb > 0f) {
+                applyEffectiveEqualizer()
             }
             mediaplayer.setVideoTitleDisplay(MediaPlayer.Position.Disable, 0)
             mediaplayer.play()
@@ -324,7 +327,29 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
 
     fun setEqualizer(equalizer: MediaPlayer.Equalizer?): Boolean {
         currentEqualizer = equalizer
-        return mediaplayer.setEqualizer(equalizer)
+        return applyEffectiveEqualizer()
+    }
+
+    fun setAudioBoostDb(boostDb: Float): Boolean {
+        audioBoostDb = boostDb.coerceIn(0f, 20f)
+        return applyEffectiveEqualizer()
+    }
+
+    private fun applyEffectiveEqualizer(target: MediaPlayer = mediaplayer): Boolean {
+        if (target.isReleased) return false
+        val base = currentEqualizer
+        val boost = audioBoostDb
+        if (base == null && boost <= 0f) return target.setEqualizer(null)
+        val effective = MediaPlayer.Equalizer.create().apply {
+            if (base != null) {
+                setPreAmp((base.preAmp + boost).coerceIn(-20f, 20f))
+                val bands = MediaPlayer.Equalizer.getBandCount()
+                for (i in 0 until bands) setAmp(i, base.getAmp(i))
+            } else {
+                setPreAmp(boost.coerceIn(-20f, 20f))
+            }
+        }
+        return target.setEqualizer(effective)
     }
 
     @MainThread
@@ -375,7 +400,7 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
 
     private fun newMediaPlayer() : MediaPlayer {
         return MediaPlayer(VLCInstance.getInstance(context)).apply {
-            currentEqualizer?.let { setEqualizer(it) }
+            applyEffectiveEqualizer(this)
             setAudioDigitalOutputEnabled(VLCOptions.isAudioDigitalOutputEnabled(settings))
             VLCOptions.getAout(settings)?.let { setAudioOutput(it) }
             setRenderer(PlaybackService.renderer.value)

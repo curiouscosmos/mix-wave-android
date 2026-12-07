@@ -305,8 +305,8 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         private set
     var mainAudioBoostLevel: Int = 0
         private set
-    val mainAudioBoostVolume: Int
-        get() = boostVolumeForLevel(mainAudioBoostLevel)
+    val mainAudioBoostDb: Float
+        get() = boostPreAmpDbForLevel(mainAudioBoostLevel)
     private lateinit var carConnection: CarConnection
     private var offlineHandoffJob: Job? = null
     private val listeningStats by lazy { PlaybackListeningStats(this) }
@@ -485,8 +485,13 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
                 showNotification()
                 nbErrors = 0
                 if (playlistManager.player.isPausePending) return@EventListener
-                if (!isVideoPlaying && !playlistManager.browserAudioActive && !audioFocusHelper.isDucked && volume != mainAudioBoostVolume) {
-                    setVolume(mainAudioBoostVolume)
+                if (!isVideoPlaying) {
+                    playlistManager.player.setAudioBoostDb(mainAudioBoostDb)
+                    if (!playlistManager.browserAudioActive && !audioFocusHelper.isDucked && (volume == 0 || volume > 100)) {
+                        setVolume(100)
+                    }
+                } else {
+                    playlistManager.player.setAudioBoostDb(0f)
                 }
                 audioFocusHelper.changeAudioFocus(true)
                 if (!wakeLock.isHeld) wakeLock.acquire()
@@ -2131,6 +2136,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
 
     private fun restoreMainAudioBoost() {
         mainAudioBoostLevel = settings.getInt(KEY_MAIN_AUDIO_BOOST_LEVEL, 0).coerceIn(0, MAX_AUDIO_BOOST_LEVEL)
+        applyMainAudioBoost()
     }
 
     @MainThread
@@ -2147,14 +2153,12 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         setMainAudioBoostLevel(nextAudioBoostLevel(mainAudioBoostLevel))
 
     private fun applyMainAudioBoost() {
-        if (isVideoPlaying) return
-        val target = mainAudioBoostVolume
-        if (playlistManager.browserAudioActive) {
-            playlistManager.updatePreBrowserVolume(target)
-        } else if (audioFocusHelper.isDucked) {
-            audioFocusHelper.updateDuckedTargetVolume(target)
-        } else {
-            setVolume(target)
+        val boostDb = if (isVideoPlaying) 0f else mainAudioBoostDb
+        playlistManager.player.setAudioBoostDb(boostDb)
+        // Keep LibVLC volume <= 100 so audiotrack never attaches global DynamicsProcessing,
+        // which would otherwise boost the background Audio Mixer too.
+        if (!isVideoPlaying && !playlistManager.browserAudioActive && !audioFocusHelper.isDucked && volume > 100) {
+            setVolume(100)
         }
     }
 
@@ -2552,11 +2556,11 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         fun nextAudioBoostLevel(current: Int): Int =
             (current.coerceIn(0, MAX_AUDIO_BOOST_LEVEL) + 1) % (MAX_AUDIO_BOOST_LEVEL + 1)
 
-        fun boostVolumeForLevel(level: Int): Int = when (level.coerceIn(0, MAX_AUDIO_BOOST_LEVEL)) {
-            1 -> 135
-            2 -> 170
-            3 -> 200
-            else -> 100
+        fun boostPreAmpDbForLevel(level: Int): Float = when (level.coerceIn(0, MAX_AUDIO_BOOST_LEVEL)) {
+            1 -> 6f
+            2 -> 12f
+            3 -> 18f
+            else -> 0f
         }
 
         val serviceFlow = MutableStateFlow<PlaybackService?>(null)
