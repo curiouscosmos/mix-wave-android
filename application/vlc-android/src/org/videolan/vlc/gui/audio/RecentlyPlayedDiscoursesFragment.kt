@@ -313,7 +313,10 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
                 holder.key = row.key
                 val padding = if (row.children.firstOrNull()?.kind == 1) dp(10) else 0
                 list.setPadding(padding, 0, padding, 0)
-                val width = if (row.key == "weekly_discourses_list") 460 else 420
+                val maxCardWidthDp = if (row.key == "weekly_discourses_list") 460 else 420
+                val screenWidthDp = (resources.displayMetrics.widthPixels / resources.displayMetrics.density).toInt()
+                val reserveDp = if (row.children.size > 1) 40 else 20
+                val width = minOf(maxCardWidthDp, (screenWidthDp - reserveDp).coerceAtLeast(240))
                 if ((list.adapter as? HomeAdapter)?.horizontalCardWidthDp != width) {
                     list.adapter = HomeAdapter(width)
                 }
