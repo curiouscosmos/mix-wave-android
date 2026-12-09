@@ -56,8 +56,8 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
                 player.playlistModel.currentMediaWrapper?.discourseAudioSnapshot()?.id == audioId &&
                 !service.mediaplayer.isReleased
             if (active) {
-                // UI progress is throttled to one second; use the native clock for the bracket.
-                pauseClipPreviewAtEnd(service!!, selected!!, service.mediaplayer.time)
+                // UI progress is throttled to one second; use the lock-free interpolated clock for the bracket.
+                pauseClipPreviewAtEnd(service!!, selected!!, service.interpolatedTime())
                 if (service.isPlaying && range != null) previewHandler.postDelayed(this, 50)
             }
         }
@@ -203,7 +203,7 @@ internal class ClipEditor(private val player: AudioPlayer, private val binding: 
         finishEditing()
         range?.let { selected ->
             player.playlistModel.service?.let { service ->
-                val time = if (service.mediaplayer.isReleased) service.getTime() else service.mediaplayer.time
+                val time = service.interpolatedTime()
                 if (time < selected.startMs || time >= selected.endMs)
                     service.seek(selected.startMs, fromUser = true)
             }

@@ -850,6 +850,22 @@
                 app:layout_constraintRight_toLeftOf="@+id/next"
                 app:layout_constraintLeft_toRightOf="@+id/previous" />
 
+        <ProgressBar
+                android:id="@+id/play_pause_buffering"
+                style="?android:attr/progressBarStyle"
+                android:layout_width="68dp"
+                android:layout_height="68dp"
+                android:clickable="false"
+                android:elevation="6dp"
+                android:focusable="false"
+                android:indeterminate="true"
+                android:indeterminateTint="#EF3831"
+                android:visibility="gone"
+                app:layout_constraintBottom_toBottomOf="@id/play_pause"
+                app:layout_constraintEnd_toEndOf="@id/play_pause"
+                app:layout_constraintStart_toStartOf="@id/play_pause"
+                app:layout_constraintTop_toTopOf="@id/play_pause" />
+
         <ImageView
                 android:id="@+id/next"
                 android:layout_width="@dimen/audio_player_button_size"

@@ -13,9 +13,11 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.actor
 import org.videolan.BuildConfig
+import org.videolan.libvlc.FactoryManager
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.RendererItem
 import org.videolan.libvlc.interfaces.IMedia
+import org.videolan.libvlc.interfaces.IMediaFactory
 import org.videolan.libvlc.interfaces.IMediaList
 import org.videolan.libvlc.interfaces.IVLCVout
 import org.videolan.medialibrary.interfaces.media.MediaWrapper
@@ -39,14 +41,23 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
     private val settings by lazy(LazyThreadSafetyMode.NONE) { Settings.getInstance(context) }
     val progress by lazy(LazyThreadSafetyMode.NONE) { MutableLiveData<Progress>().apply { value = Progress() } }
     val speed by lazy(LazyThreadSafetyMode.NONE) { MutableLiveData<Float>().apply { value = 1.0F } }
+    val isBuffering by lazy(LazyThreadSafetyMode.NONE) { MutableLiveData(false) }
+    val bufferedPercent by lazy(LazyThreadSafetyMode.NONE) { MutableLiveData(0) }
+    private val mediaFactory by lazy(LazyThreadSafetyMode.NONE) { FactoryManager.getFactory(IMediaFactory.factoryId) as IMediaFactory }
     private val slaveRepository by lazy { SlaveRepository.getInstance(context) }
 
     private var currentEqualizer: MediaPlayer.Equalizer? = null
     private var audioBoostDb: Float = 0f
+    @Volatile private var cachedVolume: Int = 100
+    @Volatile private var cachedRate: Float = 1.0f
+    private var cachedMediaUri: Uri? = null
+    private var cachedMediaOptions: List<String> = emptyList()
+    private var lastTimeRealtimeMs: Long = 0L
+    private var lastBufferingPct: Float = -1f
     var mediaplayer = newMediaPlayer()
         private set
     var switchToVideo = false
-    private var eventGeneration = 0L
+    @Volatile private var eventGeneration = 0L
     internal val inputGeneration get() = eventGeneration
     private var outputRestore: Pair<Long, Boolean>? = null
     private var playbackWatchdog: Job? = null
@@ -56,7 +67,8 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
     private var reconnectFailed = false
     // Native playback state and the user's intent are separate: play() must survive
     // delayed Paused/Stopped events and player replacements.
-    private var playRequested = false
+    @Volatile private var playRequested = false
+    val isPlayRequested: Boolean get() = playRequested
     internal val isPausePending get() = pauseRequestedAt != 0L && !playRequested
     private var sourceFallback: IMedia? = null
     private var sourceFallbackTimeout: Job? = null
@@ -75,6 +87,18 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
 
     fun getMedia(): IMedia? = mediaplayer.media
 
+    private fun runOnPlayer(block: (MediaPlayer) -> Unit) {
+        val player = mediaplayer
+        val generation = eventGeneration
+        launch(playerContext) {
+            if (generation != eventGeneration || player !== mediaplayer || player.isReleased) return@launch
+            try {
+                block(player)
+            } catch (_: IllegalStateException) {
+            }
+        }
+    }
+
     fun play() {
         playRequested = true
         if (reconnectFailed) {
@@ -84,18 +108,35 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
         pauseRequestedAt = 0L
         lastPlaybackProgress = SystemClock.elapsedRealtime()
         outputRestore = outputRestore?.let { it.first to false }
-        if (mediaplayer.hasMedia() && !mediaplayer.isReleased) {
+        if (!isPlaying() && cachedMediaUri?.scheme in listOf("http", "https")) {
+            isBuffering.value = true
+        }
+        if (!mediaplayer.isReleased) {
             watchPlayback()
-            mediaplayer.play()
+            runOnPlayer { player ->
+                if (player.hasMedia()) player.play()
+            }
         }
     }
 
     fun pause(): Boolean {
+        val canPauseNow = playRequested || isPlaying() || recoveringInput || isBuffering.value == true
         playRequested = false
-        outputRestore = outputRestore?.let { it.first to true }
-        if ((isPlaying() || recoveringInput) && mediaplayer.hasMedia() && pausable) {
-            if (pauseRequestedAt == 0L) pauseRequestedAt = SystemClock.elapsedRealtime()
-            mediaplayer.pause()
+        isBuffering.value = false
+        outputRestore = outputRestore?.let { it.first to true } ?: (getCurrentTime() to true)
+        if (canPauseNow && !mediaplayer.isReleased && (pausable || !isPlaying())) {
+            val wasPlaying = isPlaying()
+            playbackState = PlaybackStateCompat.STATE_PAUSED
+            pauseRequestedAt = SystemClock.elapsedRealtime()
+            // Wake/restart watchdog immediately so a stalled HTTP read recovers in ~1.2s, not 30s.
+            watchPlayback()
+            runOnPlayer { player ->
+                if (player.hasMedia()) player.pause()
+            }
+            if (!wasPlaying) {
+                // Still opening/buffering: emit immediate paused event so UI & notification settle.
+                onEvent(object : MediaPlayer.Event(MediaPlayer.Event.Paused) {})
+            }
             return true
         }
         return false
@@ -103,10 +144,27 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
 
     fun stop() {
         playRequested = false
+        isBuffering.value = false
+        bufferedPercent.value = 0
         clearSourceFallback()
         cancelPlaybackWatchdog()
         outputRestore = null
-        if (mediaplayer.hasMedia() && !mediaplayer.isReleased) mediaplayer.stop()
+        cachedMediaUri = null
+        cachedMediaOptions = emptyList()
+        val old = mediaplayer
+        eventGeneration++
+        old.setEventListener(null)
+        mediaplayer = newMediaPlayer()
+        // Never call old.stop() synchronously on the Main Thread (blocks on hung HTTP inputs).
+        launch(Dispatchers.IO) {
+            try {
+                if (!old.isReleased) {
+                    if (old.hasMedia()) old.stop()
+                    old.release()
+                }
+            } catch (_: Exception) {
+            }
+        }
         setPlaybackStopped()
     }
 
@@ -116,37 +174,63 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
     }
 
     private var mediaplayerEventListener: MediaPlayerEventListener? = null
-    internal suspend fun startPlayback(media: IMedia, listener: MediaPlayerEventListener, time: Long, startPaused: Boolean = false) {
+    internal suspend fun startPlayback(
+        media: IMedia,
+        listener: MediaPlayerEventListener,
+        time: Long,
+        startPaused: Boolean = false,
+        mediaUri: Uri? = null,
+        mediaOptions: List<String> = emptyList()
+    ) {
         clearSourceFallback()
         preserveSpeedOnInput = false
         eventGeneration++
+        val generation = eventGeneration
         cancelPlaybackWatchdog()
         recoveringInput = false
         reconnectFailed = false
+        lastBufferingPct = -1f
         playRequested = !startPaused
+        cachedMediaUri = mediaUri ?: runCatching { media.uri }.getOrNull()
+        cachedMediaOptions = mediaOptions
+        val isStream = cachedMediaUri?.scheme in listOf("http", "https")
+        isBuffering.value = !startPaused && isStream
+        if (!isStream) bufferedPercent.value = 0
         // Pause after the input starts instead of relying on LibVLC's start-paused option.
         // A restored media keeps that option forever, so an early play() while the input is
         // still opening would be overridden and playback would stay silent.
         outputRestore = if (startPaused) time to true else null
         mediaplayerEventListener = listener
         resetPlaybackState(time, media.duration)
-        mediaplayer.setEventListener(null)
-        withContext(Dispatchers.IO) { if (!mediaplayer.isReleased) mediaplayer.media = media.apply { if (hasRenderer) parse() } }
+        val targetPlayer = mediaplayer
+        targetPlayer.setEventListener(null)
+        val eqEnabled = Settings.getInstance(context).getBoolean(KEY_EQUALIZER_ENABLED, false)
+        val loadedEq = if (eqEnabled) withContext(Dispatchers.IO) {
+            EqualizerRepository.getInstance(context).getCurrentEqualizer(context).getEqualizer()
+        } else null
+        if (generation != eventGeneration || targetPlayer !== mediaplayer || targetPlayer.isReleased) return
+        if (loadedEq != null) currentEqualizer = loadedEq
+        withContext(playerContext) {
+            if (generation != eventGeneration || targetPlayer !== mediaplayer || targetPlayer.isReleased) return@withContext
+            targetPlayer.media = media.apply { if (hasRenderer) parse() }
+            if (loadedEq != null || audioBoostDb > 0f) applyEffectiveEqualizer(targetPlayer)
+            targetPlayer.setVideoTitleDisplay(MediaPlayer.Position.Disable, 0)
+        }
+        if (generation != eventGeneration || targetPlayer !== mediaplayer || targetPlayer.isReleased) return
         listenToPlayer()
-        if (!mediaplayer.isReleased) {
-            if (Settings.getInstance(context).getBoolean(KEY_EQUALIZER_ENABLED, false)) withContext(Dispatchers.IO) {
-                val repository = EqualizerRepository.getInstance(context)
-                setEqualizer(repository.getCurrentEqualizer(context).getEqualizer())
-            } else if (audioBoostDb > 0f) {
-                applyEffectiveEqualizer()
-            }
-            mediaplayer.setVideoTitleDisplay(MediaPlayer.Position.Disable, 0)
-            mediaplayer.play()
+        if (playRequested) watchPlayback()
+        runOnPlayer { player ->
+            player.play()
         }
     }
 
     /** Replace only the input: queue identity, callbacks and the user's playback intent survive. */
-    internal suspend fun replaceAudioSource(media: IMedia, isCurrent: () -> Boolean): Boolean {
+    internal suspend fun replaceAudioSource(
+        media: IMedia,
+        isCurrent: () -> Boolean,
+        mediaUri: Uri? = null,
+        mediaOptions: List<String> = emptyList()
+    ): Boolean {
         val old = mediaplayer
         val generation = eventGeneration
         var replacement: MediaPlayer? = null
@@ -154,19 +238,30 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
         try {
             currentCoroutineContext().ensureActive()
             if (old !== mediaplayer || generation != eventGeneration ||
-                !isCurrent() || old.isReleased || hasRenderer || isVideoPlaying() || (!isPlaying() && !isPaused())) return false
-            original = old.media ?: return false
-            val time = outputRestore?.first ?: old.time.coerceAtLeast(0)
+                !isCurrent() || old.isReleased || hasRenderer || isVideoPlaying() || (!isPlaying() && !isPaused() && !playRequested)) return false
+            val time = outputRestore?.first ?: interpolatedTime().coerceAtLeast(0L)
             val paused = outputRestore?.second ?: (!playRequested && (pauseRequestedAt != 0L || isPaused()))
-            val volume = getVolume()
-            val rate = old.rate
+            val volume = cachedVolume
+            val rate = cachedRate
             val next = newMediaPlayer()
             replacement = next
+            val previousUri = cachedMediaUri
+            val previousOptions = cachedMediaOptions
             media.addOption(":no-start-paused")
             media.addOption(":start-time=${time / 1000.0}")
-            next.media = media
-            if (volume > 0) next.volume = volume
-            next.rate = rate
+            withContext(playerContext) {
+                next.media = media
+                if (volume > 0) next.volume = volume
+                next.rate = rate
+            }
+            if (old !== mediaplayer || generation != eventGeneration || !isCurrent()) return false
+            original = withContext(Dispatchers.IO) {
+                if (!old.isReleased) runCatching { old.media }.getOrNull() else null
+            } ?: previousUri?.let { uri ->
+                mediaFactory.getFromUri(VLCInstance.getInstance(context), uri).apply {
+                    previousOptions.forEach(::addOption)
+                }
+            }
             clearSourceFallback()
             sourceFallback = original
             original = null
@@ -175,10 +270,13 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
             cancelPlaybackWatchdog()
             recoveringInput = false
             reconnectFailed = false
+            cachedMediaUri = mediaUri ?: runCatching { media.uri }.getOrNull()
+            cachedMediaOptions = mediaOptions
             mediaplayer = next
             replacement = null
             preserveSpeedOnInput = true
             outputRestore = time to paused
+            isBuffering.value = !paused && cachedMediaUri?.scheme in listOf("http", "https")
             listenToPlayer()
             // A stalled network input must not block the new local input or user controls.
             launch(Dispatchers.IO) {
@@ -188,11 +286,17 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
                 delay(15_000)
                 if (sourceFallback != null) restoreSourceAfterFailure()
             }
-            try { next.play() } catch (_: IllegalStateException) { restoreSourceAfterFailure() }
+            runOnPlayer { player ->
+                try { player.play() } catch (_: IllegalStateException) { launch(Dispatchers.Main.immediate) { restoreSourceAfterFailure() } }
+            }
             return true
         } finally {
             original?.release()
-            replacement?.let { it.stop(); it.release() }
+            replacement?.let {
+                launch(Dispatchers.IO) {
+                    try { it.stop() } finally { it.release() }
+                }
+            }
         }
     }
 
@@ -210,19 +314,31 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
         sourceFallbackTimeout = null
         val restore = outputRestore ?: (getCurrentTime() to (!playRequested && isPaused()))
         eventGeneration++
-        mediaplayer.setEventListener(null)
-        try {
-            original.addOption(":no-start-paused")
-            original.addOption(":start-time=${restore.first / 1000.0}")
-            mediaplayer.media = original
-        } finally { original.release() }
+        val generation = eventGeneration
+        val targetPlayer = mediaplayer
+        targetPlayer.setEventListener(null)
         outputRestore = restore
         recoveringInput = true
         listenToPlayer()
         ErrorReporter.error("PlayerController", "Offline input failed; restoring the current stream")
-        try { mediaplayer.play() } catch (_: IllegalStateException) {
-            reconnectFailed = true
-            onEvent(object : MediaPlayer.Event(MediaPlayer.Event.Paused) {})
+        launch(playerContext) {
+            try {
+                if (generation != eventGeneration || targetPlayer !== mediaplayer || targetPlayer.isReleased) return@launch
+                original.addOption(":no-start-paused")
+                original.addOption(":start-time=${restore.first / 1000.0}")
+                targetPlayer.media = original
+                targetPlayer.play()
+            } catch (_: IllegalStateException) {
+                launch(Dispatchers.Main.immediate) {
+                    if (generation == eventGeneration) {
+                        reconnectFailed = true
+                        isBuffering.value = false
+                        onEvent(object : MediaPlayer.Event(MediaPlayer.Event.Paused) {})
+                    }
+                }
+            } finally {
+                original.release()
+            }
         }
     }
 
@@ -235,33 +351,51 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
         seekable = true
         pausable = true
         lastTime = time
+        lastTimeRealtimeMs = SystemClock.elapsedRealtime()
         updateProgress(time, duration)
     }
 
     @MainThread
     fun restart() {
         playRequested = false
+        isBuffering.value = false
+        bufferedPercent.value = 0
         cancelPlaybackWatchdog()
         outputRestore = null
+        cachedMediaUri = null
+        cachedMediaOptions = emptyList()
         val mp = mediaplayer
-        val volume:Int? = if (!mp.isReleased) mp.volume else null
+        val volume = cachedVolume
         mediaplayer = newMediaPlayer()
-        volume?.let {
-            if (it > 100) {
-                mediaplayer.volume = it
-            }
+        if (volume > 100) {
+            runOnPlayer { it.volume = volume }
         }
         release(mp)
     }
 
     fun setPosition(position: Float) {
-        outputRestore = outputRestore?.let { (getLength() * position).toLong() to it.second }
-        if (seekable && mediaplayer.hasMedia() && !mediaplayer.isReleased) mediaplayer.position = position
+        val newTime = (getLength() * position).toLong().coerceAtLeast(0L)
+        outputRestore = outputRestore?.let { newTime to it.second }
+        lastTime = newTime
+        lastTimeRealtimeMs = SystemClock.elapsedRealtime()
+        updateProgress(newTime = newTime)
+        if (seekable && !mediaplayer.isReleased) {
+            runOnPlayer { player ->
+                if (player.hasMedia()) player.position = position
+            }
+        }
     }
 
-    fun setTime(time: Long, fast:Boolean = false) {
+    fun setTime(time: Long, fast: Boolean = false) {
         outputRestore = outputRestore?.let { time to it.second }
-        if (seekable && mediaplayer.hasMedia() && !mediaplayer.isReleased) mediaplayer.setTime(time, fast)
+        lastTime = time
+        lastTimeRealtimeMs = SystemClock.elapsedRealtime()
+        updateProgress(newTime = time)
+        if (seekable && !mediaplayer.isReleased) {
+            runOnPlayer { player ->
+                if (player.hasMedia()) player.setTime(time, fast)
+            }
+        }
     }
 
     fun isPlaying() = playbackState == PlaybackStateCompat.STATE_PLAYING
@@ -305,7 +439,7 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
 
     fun getSpuDelay() = if (mediaplayer.hasMedia() && !mediaplayer.isReleased) mediaplayer.spuDelay else 0L
 
-    fun getRate() = if (mediaplayer.hasMedia() && !mediaplayer.isReleased && playbackState != PlaybackStateCompat.STATE_STOPPED) mediaplayer.rate else 1.0f
+    fun getRate() = if (playbackState != PlaybackStateCompat.STATE_STOPPED) cachedRate else 1.0f
 
     fun setSpuDelay(delay: Long) = !mediaplayer.isReleased && mediaplayer.hasMedia() && mediaplayer.setSpuDelay(delay)
 
@@ -327,12 +461,14 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
 
     fun setEqualizer(equalizer: MediaPlayer.Equalizer?): Boolean {
         currentEqualizer = equalizer
-        return applyEffectiveEqualizer()
+        runOnPlayer { applyEffectiveEqualizer(it) }
+        return true
     }
 
     fun setAudioBoostDb(boostDb: Float): Boolean {
         audioBoostDb = boostDb.coerceIn(0f, 20f)
-        return applyEffectiveEqualizer()
+        runOnPlayer { applyEffectiveEqualizer(it) }
+        return true
     }
 
     private fun applyEffectiveEqualizer(target: MediaPlayer = mediaplayer): Boolean {
@@ -422,13 +558,13 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
             while (isActive && player === mediaplayer) {
                 val now = SystemClock.elapsedRealtime()
                 val paused = pauseRequestedAt != 0L
-                val waitMs = if (paused) (2000L - (now - pauseRequestedAt)).coerceAtLeast(100L)
-                else (30000L - (now - lastPlaybackProgress)).coerceAtLeast(1000L)
+                val waitMs = if (paused) (1200L - (now - pauseRequestedAt)).coerceAtLeast(100L)
+                else (25000L - (now - lastPlaybackProgress)).coerceAtLeast(1000L)
                 delay(waitMs)
                 val after = SystemClock.elapsedRealtime()
                 val stillPaused = pauseRequestedAt != 0L
-                val stalled = if (stillPaused) after - pauseRequestedAt >= 2000L
-                    else (isPlaying() || recoveringInput) && after - lastPlaybackProgress >= 30000L
+                val stalled = if (stillPaused) after - pauseRequestedAt >= 1200L
+                    else (isPlaying() || recoveringInput || playRequested) && after - lastPlaybackProgress >= 25000L
                 if (stalled && !hasRenderer && !isVideoPlaying()) {
                     recoverAudioPlayback(stillPaused)
                     return@launch
@@ -440,43 +576,73 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
     /** A blocked native input can stop processing pause commands without emitting an error. */
     private fun recoverAudioPlayback(paused: Boolean) {
         val old = mediaplayer
-        val media = old.media ?: run {
-            // Do not leave play() permanently routed to a recovery that cannot run.
-            reconnectFailed = false
-            return
-        }
+        val uri = cachedMediaUri
+        val options = cachedMediaOptions
         val restorePaused = paused && !playRequested
-        val time = if (seekable) getCurrentTime() else 0L
-        val volume = getVolume()
-        val rate = old.rate
+        val time = if (seekable) interpolatedTime() else 0L
+        val volume = cachedVolume
+        val rate = cachedRate
         cancelPlaybackWatchdog()
         eventGeneration++
+        val generation = eventGeneration
         old.setEventListener(null)
-        mediaplayer = newMediaPlayer()
-        try {
-            media.addOption(":no-start-paused")
-            media.addOption(":start-time=${time / 1000.0}")
-            mediaplayer.media = media
-        } finally {
-            media.release()
-        }
-        if (volume > 0) mediaplayer.volume = volume
-        mediaplayer.rate = rate
+        val next = newMediaPlayer()
+        mediaplayer = next
         outputRestore = time to restorePaused
-        listenToPlayer()
-        // Stopping an unresponsive native input must not block navigation or the replacement player.
-        launch(Dispatchers.IO) {
-            try {
-                old.stop()
-            } finally {
-                old.release()
-            }
-        }
         recoveringInput = true
         reconnectFailed = false
+        isBuffering.value = !restorePaused && uri?.scheme in listOf("http", "https")
+        listenToPlayer()
         ErrorReporter.error("PlayerController", "Main audio input stalled; reopening player (pause=$restorePaused)")
         if (restorePaused) onEvent(object : MediaPlayer.Event(MediaPlayer.Event.Paused) {})
-        else play()
+        // Build replacement media and tear down the unresponsive native input completely off the Main Thread.
+        launch(Dispatchers.IO) {
+            val replacementMedia = try {
+                if (uri != null) {
+                    mediaFactory.getFromUri(VLCInstance.getInstance(context), uri).apply {
+                        options.forEach(::addOption)
+                    }
+                } else if (!old.isReleased) {
+                    runCatching { old.media }.getOrNull()
+                } else null
+            } catch (_: Exception) {
+                null
+            }
+            launch(Dispatchers.IO) {
+                try {
+                    if (!old.isReleased) old.stop()
+                } finally {
+                    if (!old.isReleased) old.release()
+                }
+            }
+            if (replacementMedia == null) {
+                launch(Dispatchers.Main.immediate) {
+                    if (generation == eventGeneration) {
+                        reconnectFailed = false
+                        isBuffering.value = false
+                    }
+                }
+                return@launch
+            }
+            withContext(playerContext) {
+                try {
+                    if (generation != eventGeneration || next !== mediaplayer || next.isReleased) return@withContext
+                    replacementMedia.addOption(":no-start-paused")
+                    replacementMedia.addOption(":start-time=${time / 1000.0}")
+                    next.media = replacementMedia
+                    if (volume > 0) next.volume = volume
+                    next.rate = rate
+                    if (!restorePaused && playRequested) next.play()
+                } finally {
+                    replacementMedia.release()
+                }
+            }
+            if (!restorePaused) {
+                launch(Dispatchers.Main.immediate) {
+                    if (generation == eventGeneration && playRequested) watchPlayback()
+                }
+            }
+        }
     }
 
     override fun onSurfacesCreated(vlcVout: IVLCVout?) {}
@@ -487,12 +653,23 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
 
     fun getCurrentTime() = progress.value?.time ?: 0L
 
+    /** Lock-free playback clock for captions and clip previews; never blocks the Main Thread on JNI. */
+    fun interpolatedTime(): Long {
+        val base = lastTime.coerceAtLeast(0L)
+        if (!isPlaying() || isBuffering.value == true || lastTimeRealtimeMs == 0L) return base
+        val elapsed = (SystemClock.elapsedRealtime() - lastTimeRealtimeMs).coerceIn(0L, 2_000L)
+        val estimated = base + (elapsed * cachedRate).toLong()
+        val length = getLength()
+        return if (length > 0L) estimated.coerceIn(0L, length) else estimated
+    }
+
     fun getLength() = progress.value?.length ?: 0L
 
     fun setRate(rate: Float, save: Boolean) {
-        if (mediaplayer.isReleased) return
-        mediaplayer.rate = rate
+        cachedRate = rate
         speed.postValue(rate)
+        if (mediaplayer.isReleased) return
+        runOnPlayer { it.rate = rate }
     }
 
     /**
@@ -545,9 +722,14 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
         if (!mediaplayer.isReleased)  mediaplayer.title = title
     }
 
-    fun getVolume() = if (!mediaplayer.isReleased) mediaplayer.volume else 100
+    fun getVolume() = cachedVolume
 
-    fun setVolume(volume: Int): Int = if (!mediaplayer.isReleased) mediaplayer.setVolume(volume) else -1
+    fun setVolume(volume: Int): Int {
+        cachedVolume = volume
+        if (mediaplayer.isReleased) return -1
+        runOnPlayer { it.setVolume(volume) }
+        return 0
+    }
 
     suspend fun expand(): IMediaList? {
         return mediaplayer.media?.let {
@@ -595,28 +777,60 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
                     clearSourceFallback()
                     recoveringInput = false
                     reconnectFailed = false
+                    lastBufferingPct = 100f
+                    isBuffering.value = false
+                    if (!playRequested) {
+                        playbackState = PlaybackStateCompat.STATE_PAUSED
+                        outputRestore = null
+                        runOnPlayer { player -> if (player.hasMedia()) player.pause() }
+                        cancelPlaybackWatchdog()
+                        mediaplayerEventListener?.onEvent(object : MediaPlayer.Event(MediaPlayer.Event.Paused) {})
+                        continue
+                    }
                     playbackState = PlaybackStateCompat.STATE_PLAYING
+                    lastTimeRealtimeMs = SystemClock.elapsedRealtime()
                     watchPlayback()
                     outputRestore?.let { (time, paused) ->
                         outputRestore = null
-                        if (time > 0L && (mediaplayer.time - time).absoluteValue > 500L) mediaplayer.setTime(time)
+                        if (time > 0L) {
+                            runOnPlayer { player ->
+                                if (player.hasMedia() && (player.time - time).absoluteValue > 500L) {
+                                    player.setTime(time)
+                                }
+                            }
+                        }
                         if (paused) pause()
                     }
                 }
                 MediaPlayer.Event.Paused -> {
                     cancelPlaybackWatchdog()
+                    isBuffering.value = false
                     playbackState = PlaybackStateCompat.STATE_PAUSED
                 }
-                MediaPlayer.Event.EncounteredError -> setPlaybackStopped()
+                MediaPlayer.Event.Buffering -> {
+                    val pct = event.buffering
+                    if (pct > lastBufferingPct) {
+                        lastPlaybackProgress = SystemClock.elapsedRealtime()
+                    }
+                    lastBufferingPct = pct
+                    isBuffering.value = pct < 100f && playRequested
+                    if (pct >= 100f) lastTimeRealtimeMs = SystemClock.elapsedRealtime()
+                }
+                MediaPlayer.Event.EncounteredError -> {
+                    isBuffering.value = false
+                    setPlaybackStopped()
+                }
                 MediaPlayer.Event.PausableChanged -> pausable = event.pausable
                 MediaPlayer.Event.SeekableChanged -> seekable = event.seekable
                 MediaPlayer.Event.LengthChanged -> updateProgress(newLength = event.lengthChanged)
                 MediaPlayer.Event.TimeChanged -> {
                     val time = event.timeChanged
-                    if ((time - lastTime).absoluteValue > 950L) {
-                        lastPlaybackProgress = SystemClock.elapsedRealtime()
+                    lastTime = time
+                    lastTimeRealtimeMs = SystemClock.elapsedRealtime()
+                    if (isBuffering.value == true) isBuffering.value = false
+                    if ((time - (progress.value?.time ?: 0L)).absoluteValue > 950L) {
+                        lastPlaybackProgress = lastTimeRealtimeMs
                         updateProgress(newTime = time)
-                        lastTime = time
                     }
                 }
                 MediaPlayer.Event.PositionChanged -> {

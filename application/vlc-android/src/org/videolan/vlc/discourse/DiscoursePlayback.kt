@@ -80,9 +80,28 @@ internal fun DiscourseAudio.webUrl() =
 
 fun MediaWrapper.discourseShareUrl(): String? = discoursePlaybackIds()?.webUrl()
 
-internal fun MediaWrapper.configureDiscourseInput(media: IMedia) {
+internal fun MediaWrapper.configureDiscourseInput(
+    media: IMedia,
+    isLocalFile: Boolean = false,
+    isLocalProxy: Boolean = false,
+    isMetered: Boolean = false
+): List<String> {
+    if (discoursePlaybackIds() == null) return emptyList()
+    val options = mutableListOf<String>()
     // The native MPEG ES reader estimates VBR seek times, drifting away from timed captions.
-    if (discoursePlaybackIds() != null) media.addOption(":demux=avformat,any")
+    options += ":demux=avformat,any"
+    if (isLocalProxy) {
+        // Local proxy handles remote retries and multi-minute disk read-ahead, so LibVLC can start snappily.
+        options += ":network-caching=1500"
+    } else if (!isLocalFile) {
+        options += if (isMetered) ":network-caching=6000" else ":network-caching=4000"
+        options += ":http-reconnect"
+        options += ":ipv4-timeout=8000"
+        options += ":prefetch-buffer-size=4096"
+        options += ":prefetch-read-size=65536"
+    }
+    options.forEach(media::addOption)
+    return options
 }
 
 private val snapshotCache = androidx.collection.LruCache<String, DiscourseAudio>(32)

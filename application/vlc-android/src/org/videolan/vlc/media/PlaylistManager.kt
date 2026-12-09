@@ -432,7 +432,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
         }
     }
 
-    fun pause() {
+    fun pause(): Boolean {
         if (player.pause()) {
             savePosition()
             launch {
@@ -441,7 +441,9 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
                 saveMediaList()
             }
             if (getCurrentMedia()?.isPodcast == true) saveMediaMeta()
+            return true
         }
+        return false
     }
 
     @MainThread
@@ -491,6 +493,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
         mediaList.removeEventListener(this)
         previous.clear()
         currentIndex = -1
+        service.streamCache.clearActiveStream()
         if (systemExit) player.release()
         else player.restart()
         mediaList.clear()
@@ -605,13 +608,24 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
 
         if (mw.type != MediaWrapper.TYPE_VIDEO || isVideoPlaying || player.hasRenderer
                 || mw.hasFlag(MediaWrapper.MEDIA_FORCE_AUDIO)) {
+            val audio = mw.discourseAudioSnapshot()
+            var isLocalProxy = false
             var uri = withContext(Dispatchers.IO) {
-                val audio = mw.discourseAudioSnapshot()
                 val useOriginal = audio != null && DiscourseOriginalAudioStore(ctx).shouldUseOriginal(audio)
                 val source = if (audio == null) mw.uri else if (player.hasRenderer)
                     resolveDiscourseUrl(audio.activeAudioUrl(useOriginal))?.toUri() else DiscourseDownloadStore(ctx).playbackUri(audio, useOriginal)
-                FileUtils.getUri(source)?.takeUnless { resolved ->
-                    resolved.scheme == "file" && resolved.path?.let { !java.io.File(it).isFile } != false
+                val resolved = FileUtils.getUri(source)?.takeUnless { candidate ->
+                    candidate.scheme == "file" && candidate.path?.let { !java.io.File(it).isFile } != false
+                }
+                if (audio != null && !player.hasRenderer && resolved?.scheme in listOf("http", "https")) {
+                    val proxied = service.streamCache.proxyUri(resolved.toString())
+                    if (proxied != null) {
+                        isLocalProxy = true
+                        proxied
+                    } else resolved
+                } else {
+                    service.streamCache.clearActiveStream()
+                    resolved
                 }
             }
             if (uri == null) {
@@ -649,7 +663,14 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
             }
             //todo restore position as well when we move to VLC 4.0
             val media = mediaFactory.getFromUri(VLCInstance.getInstance(service), uri)
-            mw.configureDiscourseInput(media)
+            val isLocalFile = uri.scheme == "file" || uri.scheme == "content"
+            val isMetered = org.videolan.vlc.util.NetworkConnectionManager.isMetered.value == true
+            val discourseOptions = mw.configureDiscourseInput(
+                media,
+                isLocalFile = isLocalFile,
+                isLocalProxy = isLocalProxy,
+                isMetered = isMetered
+            )
             // Restored audio is paused by PlayerController once the input reports Playing.
             // Letting LibVLC keep ":start-paused" makes an early resume lose against that
             // option and leaves playback silent until the track is switched.
@@ -683,7 +704,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
                 }
             }
             media.setEventListener(this@PlaylistManager)
-            player.startPlayback(media, mediaplayerEventListener, start, startPaused)
+            player.startPlayback(media, mediaplayerEventListener, start, startPaused, mediaUri = uri, mediaOptions = discourseOptions)
             player.setSlaves(media, mw)
             if (browserAudioActive) player.setVolume(0)
             newMedia = true
@@ -791,7 +812,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
         if (currentMedia.uri.scheme.isSchemeFD()) return@outerLaunch
         if (Settings.getInstance(AppContextProvider.appContext).getBoolean(KEY_INCOGNITO, false)) return@outerLaunch
         //Save progress
-        val time = player.mediaplayer.time
+        val time = player.getCurrentTime()
         val length = player.getLength()
         val canSwitchToVideo = player.canSwitchToVideo()
         launch(Dispatchers.IO) innerLaunch@ {
@@ -1344,7 +1365,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
                             showAudioPlayer.value = true
                         }
                         if (mw.type == MediaWrapper.TYPE_VIDEO) savePlaycount(mw)
-                        if (mw.title == mw.fileName || (mw.type == MediaWrapper.TYPE_STREAM && (mw.title != player.mediaplayer.media?.getMeta(IMedia.Meta.Title, true) || mw.artistName != player.mediaplayer.media?.getMeta(IMedia.Meta.Artist, true)))) {
+                        if (mw.discoursePlaybackIds() == null && (mw.title == mw.fileName || (mw.type == MediaWrapper.TYPE_STREAM && (mw.title != player.mediaplayer.media?.getMeta(IMedia.Meta.Title, true) || mw.artistName != player.mediaplayer.media?.getMeta(IMedia.Meta.Artist, true))))) {
                             // used for initial metadata update. We avoid the metadata load when the initial MediaPlayer.Event.ESSelected is sent to avoid race conditions
                             refreshTrackMeta(mw)
                         }
@@ -1432,7 +1453,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
                 MediaPlayer.Event.ESSelected -> {
                     getCurrentMedia()?.let { media ->
                         if (player.isPlaying()) {
-                            if (media.type == MediaWrapper.TYPE_STREAM && (media.title != player.mediaplayer.media?.getMeta(IMedia.Meta.Title, true) || media.artistName != player.mediaplayer.media?.getMeta(IMedia.Meta.Artist, true))) {
+                            if (media.discoursePlaybackIds() == null && media.type == MediaWrapper.TYPE_STREAM && (media.title != player.mediaplayer.media?.getMeta(IMedia.Meta.Title, true) || media.artistName != player.mediaplayer.media?.getMeta(IMedia.Meta.Artist, true))) {
                                 refreshTrackMeta(media)
                             }
                         }

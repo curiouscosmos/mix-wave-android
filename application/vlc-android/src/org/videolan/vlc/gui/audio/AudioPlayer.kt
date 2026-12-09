@@ -235,6 +235,14 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
         playlistModel = PlaylistModel.get(this)
         playlistModel.progress.observe(this@AudioPlayer) { it?.let { updateProgress(it) } }
         playlistModel.speed.observe(this@AudioPlayer) { showChips() }
+        playlistModel.isBuffering.observe(this@AudioPlayer) { buffering ->
+            if (::binding.isInitialized) {
+                binding.playPauseBuffering.visibility = if (buffering == true) View.VISIBLE else View.GONE
+            }
+        }
+        playlistModel.bufferedPercent.observe(this@AudioPlayer) { percent ->
+            if (::binding.isInitialized) updateBufferedProgress(percent ?: 0)
+        }
         playlistModel.filteringState.observe(this@AudioPlayer) {
             callback.longPressDragEnable = !it
             if (isTablet() || AndroidDevices.isTv) {
@@ -1103,6 +1111,7 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
         binding.length.text = if (showRemainingTime) Tools.millisToString(progress.time - progress.length) else progress.lengthText
         binding.timeline.max = progress.length.toInt()
         (binding.progressBar as android.widget.ProgressBar).max = progress.length.toInt()
+        updateBufferedProgress(playlistModel.bufferedPercent.value ?: 0)
         if (progress.length > 0L && binding.bookmarkStampContainer.tag == null) updateBookmarkMarkers()
 
         if (!previewingSeek) {
@@ -1115,6 +1124,14 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
             }
         }
 
+    }
+
+    private fun updateBufferedProgress(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        val max = binding.timeline.max
+        val secondary = if (max > 0) ((max.toLong() * clamped) / 100L).toInt() else 0
+        binding.timeline.secondaryProgress = secondary
+        (binding.progressBar as android.widget.ProgressBar).secondaryProgress = secondary
     }
 
     override fun onSelectionSet(position: Int) {

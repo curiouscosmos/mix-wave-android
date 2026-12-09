@@ -69,6 +69,7 @@ import androidx.core.os.bundleOf
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.Observer
 import androidx.lifecycle.ServiceLifecycleDispatcher
@@ -185,6 +186,7 @@ import org.videolan.vlc.gui.video.VideoPlayerActivity
 import org.videolan.vlc.discourse.DiscourseRepository
 import org.videolan.vlc.discourse.DiscourseDownloadStore
 import org.videolan.vlc.discourse.DiscourseOriginalAudioStore
+import org.videolan.vlc.discourse.DiscourseStreamCache
 import org.videolan.vlc.discourse.activeAudioUrl
 import org.videolan.vlc.discourse.hasOriginalAudio
 import org.videolan.vlc.discourse.resolveDiscourseUrl
@@ -287,6 +289,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
     private var popupManager: PopupManager? = null
 
     private val mediaFactory = FactoryManager.getFactory(IMediaFactory.factoryId) as IMediaFactory
+    internal val streamCache by lazy { DiscourseStreamCache(this) }
     private var mixerPlayer: MediaPlayer? = null
     private var mixerStartJob: Job? = null
     private var mixerFadeJob: Job? = null
@@ -337,30 +340,40 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         val native = mediaplayer
         val generation = playlistManager.player.inputGeneration
         if (native.isReleased) return
-        val input = native.media ?: return
-        val remote = try { input.uri.scheme in listOf("http", "https") } finally { input.release() }
-        if (!remote) return
         val useOriginal = DiscourseOriginalAudioStore(this).shouldUseOriginal(audio)
         val session = offlineHandoffSession
         offlineHandoffJob = lifecycleScope.launch {
             try {
+                val remote = withContext(Dispatchers.IO) {
+                    if (native.isReleased) return@withContext false
+                    val input = runCatching { native.media }.getOrNull() ?: return@withContext false
+                    try { input.uri.scheme in listOf("http", "https") } finally { input.release() }
+                }
+                if (!remote) return@launch
                 val file = withContext(Dispatchers.IO) { DiscourseDownloadStore(this@PlaybackService).verifiedFile(audio, useOriginal) } ?: return@launch
                 val attempt = "${audio.id}|$useOriginal|${file.path}|${file.lastModified()}|${file.length()}"
                 if (session !== offlineHandoffSession || currentMediaWrapper !== current || native !== mediaplayer ||
                     generation != playlistManager.player.inputGeneration ||
                     DiscourseOriginalAudioStore(this@PlaybackService).shouldUseOriginal(audio) != useOriginal ||
                     offlineHandoffAttempt == attempt || hasRenderer() || isVideoPlaying || (!isPlaying && !isPaused)) return@launch
-                val media = mediaFactory.getFromUri(VLCInstance.getInstance(this@PlaybackService), Uri.fromFile(file))
-                current.configureDiscourseInput(media)
+                val fileUri = Uri.fromFile(file)
+                val media = mediaFactory.getFromUri(VLCInstance.getInstance(this@PlaybackService), fileUri)
+                val options = current.configureDiscourseInput(media, isLocalFile = true)
                 try {
                     offlineHandoffAttempt = attempt
-                    val replaced = playlistManager.player.replaceAudioSource(media) {
-                        (session === offlineHandoffSession && currentMediaWrapper === current && native === mediaplayer &&
-                            generation == playlistManager.player.inputGeneration).also {
-                            if (it) pauseListening()
-                        }
-                    }
-                    if (!replaced && session === offlineHandoffSession) offlineHandoffAttempt = null
+                    val replaced = playlistManager.player.replaceAudioSource(
+                        media,
+                        isCurrent = {
+                            (session === offlineHandoffSession && currentMediaWrapper === current && native === mediaplayer &&
+                                generation == playlistManager.player.inputGeneration).also {
+                                if (it) pauseListening()
+                            }
+                        },
+                        mediaUri = fileUri,
+                        mediaOptions = options
+                    )
+                    if (replaced) streamCache.clearActiveStream()
+                    else if (session === offlineHandoffSession) offlineHandoffAttempt = null
                 } finally { media.release() }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -386,20 +399,43 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         val generation = playlistManager.player.inputGeneration
         offlineHandoffJob = lifecycleScope.launch {
             try {
+                var isLocalProxy = false
                 val uri = withContext(Dispatchers.IO) {
-                    if (hasRenderer()) resolveDiscourseUrl(audio.activeAudioUrl(useOriginal))?.let(Uri::parse)
+                    val resolved = if (hasRenderer()) resolveDiscourseUrl(audio.activeAudioUrl(useOriginal))?.let(Uri::parse)
                     else DiscourseDownloadStore(this@PlaybackService).playbackUri(audio, useOriginal)
+                    if (!hasRenderer() && resolved?.scheme in listOf("http", "https")) {
+                        val proxied = streamCache.proxyUri(resolved.toString())
+                        if (proxied != null) {
+                            isLocalProxy = true
+                            proxied
+                        } else resolved
+                    } else {
+                        streamCache.clearActiveStream()
+                        resolved
+                    }
                 } ?: return@launch
                 if (session !== offlineHandoffSession || currentMediaWrapper !== current) return@launch
                 val media = mediaFactory.getFromUri(VLCInstance.getInstance(this@PlaybackService), uri)
-                current.configureDiscourseInput(media)
+                val isLocalFile = uri.scheme == "file" || uri.scheme == "content"
+                val isMetered = NetworkConnectionManager.isMetered.value == true
+                val options = current.configureDiscourseInput(
+                    media,
+                    isLocalFile = isLocalFile,
+                    isLocalProxy = isLocalProxy,
+                    isMetered = isMetered
+                )
                 val replaced = try {
-                    playlistManager.player.replaceAudioSource(media) {
-                        (session === offlineHandoffSession && currentMediaWrapper === current && native === mediaplayer &&
-                            generation == playlistManager.player.inputGeneration).also {
-                            if (it) pauseListening()
-                        }
-                    }
+                    playlistManager.player.replaceAudioSource(
+                        media,
+                        isCurrent = {
+                            (session === offlineHandoffSession && currentMediaWrapper === current && native === mediaplayer &&
+                                generation == playlistManager.player.inputGeneration).also {
+                                if (it) pauseListening()
+                            }
+                        },
+                        mediaUri = uri,
+                        mediaOptions = options
+                    )
                 } finally {
                     media.release()
                 }
@@ -484,7 +520,8 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
                 lastTime = getTime()
                 showNotification()
                 nbErrors = 0
-                if (playlistManager.player.isPausePending) return@EventListener
+                if (playlistManager.player.isPausePending || !playlistManager.player.isPlayRequested) return@EventListener
+                streamCache.setPlaybackActive(true)
                 if (!isVideoPlaying) {
                     playlistManager.player.setAudioBoostDb(mainAudioBoostDb)
                     if (!playlistManager.browserAudioActive && !audioFocusHelper.isDucked && (volume == 0 || volume > 100)) {
@@ -512,6 +549,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
                 cancelPlaybackHistoryTimer()
                 pauseListening()
                 pauseAudioMixer()
+                streamCache.setPlaybackActive(false)
             }
             MediaPlayer.Event.EncounteredError -> {
                 cancelPlaybackHistoryTimer(reset = true)
@@ -610,6 +648,18 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
     val isPlaying: Boolean
         @MainThread
         get() = playlistManager.player.isPlaying()
+
+    val isPlayRequested: Boolean
+        @MainThread
+        get() = playlistManager.player.isPlayRequested
+
+    val isBuffering: LiveData<Boolean>
+        get() = playlistManager.player.isBuffering
+
+    val bufferedPercent: LiveData<Int>
+        get() = playlistManager.player.bufferedPercent
+
+    fun interpolatedTime(): Long = playlistManager.player.interpolatedTime()
 
     val isSeekable: Boolean
         @MainThread
@@ -943,6 +993,11 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         artworkMap = HashMap<String, Uri>()
         restoreAudioMixer()
         restoreMainAudioBoost()
+        lifecycleScope.launch {
+            streamCache.bufferedPercent.collect { percent ->
+                playlistManager.player.bufferedPercent.value = percent
+            }
+        }
 
         browserCallback = MediaBrowserCallback(this)
         browserCallback.registerCallback {
@@ -1115,6 +1170,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         pauseListening(finish = true)
         cancelPlaybackHistoryTimer(reset = true)
         releaseAudioMixer()
+        streamCache.close()
         serviceFlow.value = null
         dispatcher.onServicePreSuperOnDestroy()
         PlaylistManager.playingState.value = false
@@ -1431,11 +1487,21 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
     @MainThread
     fun pause() {
         pauseAudioMixer()
-        playlistManager.pause()
+        streamCache.setPlaybackActive(false)
+        if (playlistManager.pause()) {
+            cancelPlaybackHistoryTimer()
+            pauseListening()
+            executeUpdate(true)
+            showNotification()
+        }
     }
 
     @MainThread
-    fun play() = playlistManager.play()
+    fun play() {
+        streamCache.setPlaybackActive(true)
+        playlistManager.play()
+        executeUpdate(true)
+    }
 
     @MainThread
     @JvmOverloads

@@ -160,8 +160,7 @@ internal class PlayerCaptions(
 
     private fun highlight() {
         val service = player.playlistModel.service ?: return
-        if (service.mediaplayer.isReleased) return
-        val time = service.mediaplayer.time
+        val time = service.interpolatedTime()
         // Binary search keeps a long transcript cheap, including gaps between cues.
         val next = activeCaption(cues, time)
         if (next == active) return

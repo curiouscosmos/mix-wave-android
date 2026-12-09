@@ -64,6 +64,8 @@ class PlaylistModel : ViewModel(), PlaybackService.Callback by EmptyPBSCallback 
     val filteringState = MutableLiveData<Boolean>()
     val progress = MediatorLiveData<PlaybackProgress>()
     val speed = MediatorLiveData<Float>()
+    val isBuffering = MediatorLiveData<Boolean>()
+    val bufferedPercent = MediatorLiveData<Int>()
     val playerState = MutableLiveData<PlayerState>()
     val connected : Boolean
         get() = service !== null
@@ -182,7 +184,10 @@ class PlaylistModel : ViewModel(), PlaybackService.Callback by EmptyPBSCallback 
     public override fun onCleared() {
         service?.apply {
             removeCallback(this@PlaylistModel)
-            progress.removeSource(playlistManager.player.progress)
+            this@PlaylistModel.progress.removeSource(playlistManager.player.progress)
+            this@PlaylistModel.speed.removeSource(playlistManager.player.speed)
+            this@PlaylistModel.isBuffering.removeSource(playlistManager.player.isBuffering)
+            this@PlaylistModel.bufferedPercent.removeSource(playlistManager.player.bufferedPercent)
         }
         super.onCleared()
     }
@@ -205,7 +210,7 @@ class PlaylistModel : ViewModel(), PlaybackService.Callback by EmptyPBSCallback 
     fun play(position: Int) = service?.playIndex(position)
 
     fun togglePlayPause() = service?.run{
-        if (isPlaying) pause() else play()
+        if (isPlaying || isPlayRequested) pause() else play()
     }
 
     fun stop() = service?.stop()
@@ -228,7 +233,7 @@ class PlaylistModel : ViewModel(), PlaybackService.Callback by EmptyPBSCallback 
         get() = service?.length ?: 0L
 
     val playing : Boolean
-        get() = service?.isPlaying == true
+        get() = service?.isPlaying == true || service?.isPlayRequested == true
 
     val shuffling : Boolean
         get() = service?.isShuffling == true
@@ -298,12 +303,27 @@ class PlaylistModel : ViewModel(), PlaybackService.Callback by EmptyPBSCallback 
                     value = it
                 }
             }
+            isBuffering.apply {
+                addSource(service.playlistManager.player.isBuffering) {
+                    value = it
+                }
+            }
+            bufferedPercent.apply {
+                addSource(service.playlistManager.player.bufferedPercent) {
+                    value = it
+                }
+            }
             setup(service)
         } else {
             this.service?.apply {
                 removeCallback(this@PlaylistModel)
-                progress.removeSource(playlistManager.player.progress)
+                this@PlaylistModel.progress.removeSource(playlistManager.player.progress)
+                this@PlaylistModel.speed.removeSource(playlistManager.player.speed)
+                this@PlaylistModel.isBuffering.removeSource(playlistManager.player.isBuffering)
+                this@PlaylistModel.bufferedPercent.removeSource(playlistManager.player.bufferedPercent)
             }
+            isBuffering.value = false
+            bufferedPercent.value = 0
             this.service = null
         }
     }
