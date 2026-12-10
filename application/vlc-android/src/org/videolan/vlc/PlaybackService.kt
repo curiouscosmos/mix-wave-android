@@ -522,6 +522,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
                 nbErrors = 0
                 if (playlistManager.player.isPausePending || !playlistManager.player.isPlayRequested) return@EventListener
                 streamCache.setPlaybackActive(true)
+                streamCache.updatePlaybackProgress(getTime(), length)
                 if (!isVideoPlaying) {
                     playlistManager.player.setAudioBoostDb(mainAudioBoostDb)
                     if (!playlistManager.browserAudioActive && !audioFocusHelper.isDucked && (volume == 0 || volume > 100)) {
@@ -569,11 +570,13 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
                 if (lastLength == 0L) {
                     executeUpdate(true)
                 }
+                if (isPlaying || isPlayRequested) streamCache.updatePlaybackProgress(getTime(), length)
             }
             MediaPlayer.Event.PositionChanged -> {
                 if (length == 0L) position = (NO_LENGTH_PROGRESS_MAX.toLong() * event.positionChanged).toLong()
                 if (getTime() < 1000L && getTime() < lastTime) publishState()
                 lastTime = getTime()
+                if (isPlaying) streamCache.updatePlaybackProgress(lastTime, length)
                 if (widget != 0) updateWidgetPosition(event.positionChanged)
                 val curChapter = chapterIdx
                 if (lastChapter != curChapter) {

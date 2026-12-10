@@ -163,6 +163,23 @@ class DiscourseStreamCache internal constructor(
         scheduleReadAhead(entry)
     }
 
+    /**
+     * Anchors read-ahead and buffered-percent reporting to the real playback position so
+     * demuxer header/trailer probes (e.g. ID3v1 at EOF) can never stall or hijack caching.
+     */
+    fun updatePlaybackProgress(timeMs: Long, lengthMs: Long) {
+        if (closed || lengthMs <= 0L) return
+        val hash = activeHash ?: return
+        val entry = entries[hash] ?: return
+        val total = entry.contentLength
+        if (total <= 0L) return
+        val fraction = (timeMs.toDouble() / lengthMs.toDouble()).coerceIn(0.0, 1.0)
+        val bytePos = (fraction * total).toLong().coerceIn(0L, total)
+        activeByteOffset = bytePos
+        mutableBufferedPercent.value = entry.bufferedPercentFrom(bytePos)
+        scheduleReadAhead(entry)
+    }
+
     /** Stops background read-ahead (e.g., when switching to a local file or stopping playback). */
     fun clearActiveStream() {
         activeHash = null
@@ -276,7 +293,8 @@ class DiscourseStreamCache internal constructor(
             output.flush()
             if (method == "HEAD") return
 
-            if (activeHash == hash) {
+            val isSmallProbe = requestedRange != null && range.length <= chunkSize && range.start > 0L
+            if (activeHash == hash && !isSmallProbe) {
                 activeByteOffset = range.start
                 mutableBufferedPercent.value = entry.bufferedPercentFrom(range.start)
                 scheduleReadAhead(entry)
@@ -302,7 +320,7 @@ class DiscourseStreamCache internal constructor(
                     return
                 }
                 pos += read
-                if (activeHash == hash) {
+                if (activeHash == hash && !isSmallProbe) {
                     activeByteOffset = pos
                     mutableBufferedPercent.value = entry.bufferedPercentFrom(pos)
                     if (offsetInChunk + read >= chunkSize) scheduleReadAhead(entry)
@@ -319,29 +337,42 @@ class DiscourseStreamCache internal constructor(
             if (prefetchJob?.isActive == true && prefetchHash == hash) return
             prefetchJob?.cancel()
             prefetchHash = hash
-            prefetchJob = scope.launch {
-                if (!ensureMetadata(entry) || entry.contentLength <= 0L) return@launch
-                val totalChunks = ((entry.contentLength + chunkSize - 1L) / chunkSize).toInt()
-                while (isActive && !closed && activeHash == hash) {
-                    val currentByte = activeByteOffset.coerceIn(0L, entry.contentLength)
-                    val aheadBytes = if (activePlaying) READ_AHEAD_PLAYING_BYTES else READ_AHEAD_PAUSED_BYTES
-                    val startChunk = (currentByte / chunkSize).toInt()
-                    val endChunk = (((currentByte + aheadBytes).coerceAtMost(entry.contentLength) + chunkSize - 1L) / chunkSize)
-                        .toInt().coerceAtMost(totalChunks)
-                    val nextMissing = (startChunk until endChunk).firstOrNull { !entry.hasChunk(it) }
-                    if (nextMissing == null) {
-                        mutableBufferedPercent.value = entry.bufferedPercentFrom(currentByte)
-                        return@launch
-                    }
-                    val fetched = ensureChunk(entry, nextMissing)
+            val job = scope.launch {
+                try {
+                    if (!ensureMetadata(entry) || entry.contentLength <= 0L) return@launch
                     if (activeHash == hash) {
                         mutableBufferedPercent.value = entry.bufferedPercentFrom(activeByteOffset)
                     }
-                    if (!fetched) {
-                        delay(1_500L)
+                    val totalChunks = ((entry.contentLength + chunkSize - 1L) / chunkSize).toInt()
+                    while (isActive && !closed && activeHash == hash) {
+                        val currentByte = activeByteOffset.coerceIn(0L, entry.contentLength)
+                        val aheadBytes = if (activePlaying) READ_AHEAD_PLAYING_BYTES else READ_AHEAD_PAUSED_BYTES
+                        val startChunk = (currentByte / chunkSize).toInt()
+                        val endChunk = (((currentByte + aheadBytes).coerceAtMost(entry.contentLength) + chunkSize - 1L) / chunkSize)
+                            .toInt().coerceAtMost(totalChunks)
+                        val nextMissing = (startChunk until endChunk).firstOrNull { !entry.hasChunk(it) }
+                        if (nextMissing == null) {
+                            mutableBufferedPercent.value = entry.bufferedPercentFrom(currentByte)
+                            return@launch
+                        }
+                        val fetched = ensureChunk(entry, nextMissing)
+                        if (activeHash == hash) {
+                            mutableBufferedPercent.value = entry.bufferedPercentFrom(activeByteOffset)
+                        }
+                        if (!fetched) {
+                            delay(1_500L)
+                        }
+                    }
+                } finally {
+                    synchronized(prefetchLock) {
+                        if (prefetchHash == hash && prefetchJob === coroutineContext[Job]) {
+                            prefetchJob = null
+                            prefetchHash = null
+                        }
                     }
                 }
             }
+            prefetchJob = job
         }
     }
 

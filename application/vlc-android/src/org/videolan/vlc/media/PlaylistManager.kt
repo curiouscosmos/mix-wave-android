@@ -617,7 +617,9 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
                 val resolved = FileUtils.getUri(source)?.takeUnless { candidate ->
                     candidate.scheme == "file" && candidate.path?.let { !java.io.File(it).isFile } != false
                 }
-                if (audio != null && !player.hasRenderer && resolved?.scheme in listOf("http", "https")) {
+                val canProxyAudio = !isVideoPlaying && mw.type != MediaWrapper.TYPE_VIDEO &&
+                    !player.hasRenderer && resolved?.scheme in listOf("http", "https")
+                if (canProxyAudio && resolved != null) {
                     val proxied = service.streamCache.proxyUri(resolved.toString())
                     if (proxied != null) {
                         isLocalProxy = true
