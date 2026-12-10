@@ -111,6 +111,8 @@ class DiscourseStreamCache internal constructor(
     private val urlByHash = ConcurrentHashMap<String, String>()
     private val entries = ConcurrentHashMap<String, CacheEntry>()
     private val serverLock = Any()
+    private val prefetchLock = Any()
+    private val evictionLock = Any()
 
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var port: Int = -1
@@ -120,7 +122,10 @@ class DiscourseStreamCache internal constructor(
     @Volatile private var activeHash: String? = null
     @Volatile private var activeByteOffset: Long = 0L
     @Volatile private var activePlaying: Boolean = true
+    private var prefetchHash: String? = null
     private var prefetchJob: Job? = null
+    private var lastEvictionCheckMs: Long = 0L
+    private var bytesWrittenSinceEviction: Long = 0L
 
     private val mutableBufferedPercent = MutableStateFlow(0)
     val bufferedPercent: StateFlow<Int> = mutableBufferedPercent.asStateFlow()
@@ -162,8 +167,11 @@ class DiscourseStreamCache internal constructor(
     fun clearActiveStream() {
         activeHash = null
         activeByteOffset = 0L
-        prefetchJob?.cancel()
-        prefetchJob = null
+        synchronized(prefetchLock) {
+            prefetchJob?.cancel()
+            prefetchJob = null
+            prefetchHash = null
+        }
         mutableBufferedPercent.value = 0
     }
 
@@ -307,27 +315,31 @@ class DiscourseStreamCache internal constructor(
         if (closed) return
         val hash = entry.hash
         if (activeHash != hash) return
-        prefetchJob?.cancel()
-        prefetchJob = scope.launch {
-            if (!ensureMetadata(entry) || entry.contentLength <= 0L) return@launch
-            val totalChunks = ((entry.contentLength + chunkSize - 1L) / chunkSize).toInt()
-            while (isActive && !closed && activeHash == hash) {
-                val currentByte = activeByteOffset.coerceIn(0L, entry.contentLength)
-                val aheadBytes = if (activePlaying) READ_AHEAD_PLAYING_BYTES else READ_AHEAD_PAUSED_BYTES
-                val startChunk = (currentByte / chunkSize).toInt()
-                val endChunk = (((currentByte + aheadBytes).coerceAtMost(entry.contentLength) + chunkSize - 1L) / chunkSize)
-                    .toInt().coerceAtMost(totalChunks)
-                val nextMissing = (startChunk until endChunk).firstOrNull { !entry.hasChunk(it) }
-                if (nextMissing == null) {
-                    mutableBufferedPercent.value = entry.bufferedPercentFrom(currentByte)
-                    return@launch
-                }
-                val fetched = ensureChunk(entry, nextMissing)
-                if (activeHash == hash) {
-                    mutableBufferedPercent.value = entry.bufferedPercentFrom(activeByteOffset)
-                }
-                if (!fetched) {
-                    delay(1_500L)
+        synchronized(prefetchLock) {
+            if (prefetchJob?.isActive == true && prefetchHash == hash) return
+            prefetchJob?.cancel()
+            prefetchHash = hash
+            prefetchJob = scope.launch {
+                if (!ensureMetadata(entry) || entry.contentLength <= 0L) return@launch
+                val totalChunks = ((entry.contentLength + chunkSize - 1L) / chunkSize).toInt()
+                while (isActive && !closed && activeHash == hash) {
+                    val currentByte = activeByteOffset.coerceIn(0L, entry.contentLength)
+                    val aheadBytes = if (activePlaying) READ_AHEAD_PLAYING_BYTES else READ_AHEAD_PAUSED_BYTES
+                    val startChunk = (currentByte / chunkSize).toInt()
+                    val endChunk = (((currentByte + aheadBytes).coerceAtMost(entry.contentLength) + chunkSize - 1L) / chunkSize)
+                        .toInt().coerceAtMost(totalChunks)
+                    val nextMissing = (startChunk until endChunk).firstOrNull { !entry.hasChunk(it) }
+                    if (nextMissing == null) {
+                        mutableBufferedPercent.value = entry.bufferedPercentFrom(currentByte)
+                        return@launch
+                    }
+                    val fetched = ensureChunk(entry, nextMissing)
+                    if (activeHash == hash) {
+                        mutableBufferedPercent.value = entry.bufferedPercentFrom(activeByteOffset)
+                    }
+                    if (!fetched) {
+                        delay(1_500L)
+                    }
                 }
             }
         }
@@ -369,8 +381,8 @@ class DiscourseStreamCache internal constructor(
                         entry.initializeMetadata(total, contentType, etag)
                         if (bytes.size == expectedChunk0) {
                             entry.writeChunk(0, bytes)
+                            scheduleEviction(bytes.size.toLong())
                         }
-                        scheduleEviction()
                         return true
                     } else if (response.isSuccessful) {
                         val total = response.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
@@ -382,9 +394,9 @@ class DiscourseStreamCache internal constructor(
                             val chunk0 = readExactUpTo(bodyStream, expectedChunk0)
                             if (chunk0.size == expectedChunk0) {
                                 entry.writeChunk(0, chunk0)
+                                scheduleEviction(chunk0.size.toLong())
                             }
                         }
-                        scheduleEviction()
                         return true
                     } else if (response.code in 400..499) {
                         return false
@@ -436,7 +448,7 @@ class DiscourseStreamCache internal constructor(
                         val data = readExactUpTo(stream, expectedLength)
                         if (data.size == expectedLength) {
                             entry.writeChunk(chunkIndex, data)
-                            scheduleEviction()
+                            scheduleEviction(data.size.toLong())
                             return true
                         }
                     } else if (response.code in 400..499) {
@@ -471,15 +483,30 @@ class DiscourseStreamCache internal constructor(
             }
         }
 
-    private fun scheduleEviction() {
-        scope.launch { evictIfNeeded() }
+    private fun scheduleEviction(bytesWritten: Long = 0L) {
+        val shouldRun = synchronized(evictionLock) {
+            bytesWrittenSinceEviction += bytesWritten
+            val now = System.currentTimeMillis()
+            if (bytesWrittenSinceEviction >= EVICTION_BYTES_THRESHOLD ||
+                now - lastEvictionCheckMs >= EVICTION_INTERVAL_MS
+            ) {
+                bytesWrittenSinceEviction = 0L
+                lastEvictionCheckMs = now
+                true
+            } else false
+        }
+        if (shouldRun) scope.launch { evictIfNeeded() }
     }
 
     @Synchronized
     internal fun evictIfNeeded() {
         val files = cacheDir.listFiles() ?: return
         val partFiles = files.filter { it.isFile && it.name.endsWith(".part") }
-        var totalSize = partFiles.sumOf { it.length() }
+        val fileSizes = partFiles.associateWith { file ->
+            val hash = file.name.removeSuffix(".part")
+            entries[hash]?.estimatedCachedBytes()?.takeIf { it > 0L } ?: file.length()
+        }
+        var totalSize = fileSizes.values.sum()
         if (totalSize <= maxCacheBytes) return
         val currentActive = activeHash
         val candidates = partFiles
@@ -493,8 +520,8 @@ class DiscourseStreamCache internal constructor(
             .sortedBy { (_, _, accessed) -> accessed }
         for ((hash, partFile, _) in candidates) {
             if (totalSize <= maxCacheBytes) break
-            val size = partFile.length()
-            entries.remove(hash)
+            val size = fileSizes[partFile] ?: partFile.length()
+            entries.remove(hash)?.close()
             partFile.delete()
             File(cacheDir, "$hash.meta").delete()
             totalSize -= size
@@ -528,8 +555,14 @@ class DiscourseStreamCache internal constructor(
 
     override fun close() {
         closed = true
-        prefetchJob?.cancel()
+        synchronized(prefetchLock) {
+            prefetchJob?.cancel()
+            prefetchJob = null
+            prefetchHash = null
+        }
         scope.cancel()
+        entries.values.forEach(CacheEntry::close)
+        entries.clear()
         synchronized(serverLock) {
             runCatching { serverSocket?.close() }
             serverSocket = null
@@ -549,6 +582,7 @@ class DiscourseStreamCache internal constructor(
         private val ioLock = Any()
         private val fetchLock = Any()
         private val chunks = BitSet()
+        private var raf: RandomAccessFile? = null
         private var metadataFetch: CompletableDeferred<Boolean>? = null
         private val chunkFetches = HashMap<Int, CompletableDeferred<Boolean>>()
 
@@ -584,6 +618,7 @@ class DiscourseStreamCache internal constructor(
         fun initializeMetadata(length: Long, type: String, tag: String?) = synchronized(ioLock) {
             if (contentLength != length || (tag != null && etag != null && tag != etag)) {
                 chunks.clear()
+                closeRafLocked()
                 if (partFile.exists()) partFile.delete()
             }
             contentLength = length
@@ -595,16 +630,19 @@ class DiscourseStreamCache internal constructor(
 
         fun hasChunk(index: Int): Boolean = synchronized(ioLock) { chunks.get(index) }
 
+        fun estimatedCachedBytes(): Long = synchronized(ioLock) {
+            val cached = chunks.cardinality().toLong() * chunkSize
+            if (contentLength > 0L) cached.coerceAtMost(contentLength) else cached
+        }
+
         fun bufferedPercentFrom(byteOffset: Long): Int = synchronized(ioLock) {
             contiguousBufferedPercent(chunks, byteOffset, contentLength, chunkSize)
         }
 
         fun writeChunk(index: Int, data: ByteArray) = synchronized(ioLock) {
-            partFile.parentFile?.mkdirs()
-            RandomAccessFile(partFile, "rw").use { raf ->
-                raf.seek(index.toLong() * chunkSize)
-                raf.write(data)
-            }
+            val file = ensureRafLocked()
+            file.seek(index.toLong() * chunkSize)
+            file.write(data)
             chunks.set(index)
             lastAccessedMs = System.currentTimeMillis()
             persistMetaLocked()
@@ -613,10 +651,24 @@ class DiscourseStreamCache internal constructor(
         fun readBytes(offset: Long, dest: ByteArray, length: Int): Int = synchronized(ioLock) {
             if (!partFile.isFile) return@synchronized -1
             lastAccessedMs = System.currentTimeMillis()
-            RandomAccessFile(partFile, "r").use { raf ->
-                raf.seek(offset)
-                raf.read(dest, 0, length)
-            }
+            val file = ensureRafLocked()
+            file.seek(offset)
+            file.read(dest, 0, length)
+        }
+
+        fun close() = synchronized(ioLock) {
+            closeRafLocked()
+        }
+
+        private fun ensureRafLocked(): RandomAccessFile {
+            raf?.let { return it }
+            partFile.parentFile?.mkdirs()
+            return RandomAccessFile(partFile, "rw").also { raf = it }
+        }
+
+        private fun closeRafLocked() {
+            runCatching { raf?.close() }
+            raf = null
         }
 
         fun acquireMetadataFetch(): Pair<CompletableDeferred<Boolean>, Boolean> = synchronized(fetchLock) {
@@ -674,6 +726,8 @@ class DiscourseStreamCache internal constructor(
         private const val READ_AHEAD_PLAYING_BYTES = 8L * 1024 * 1024
         private const val READ_AHEAD_PAUSED_BYTES = 4L * 1024 * 1024
         private const val STREAM_COPY_BUFFER_BYTES = 64 * 1024
+        private const val EVICTION_BYTES_THRESHOLD = 2L * 1024 * 1024
+        private const val EVICTION_INTERVAL_MS = 15_000L
         private const val MAX_RETRIES = 3
 
         private fun retryDelayMs(attempt: Int): Long = when (attempt) {
