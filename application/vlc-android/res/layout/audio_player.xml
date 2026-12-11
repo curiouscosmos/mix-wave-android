@@ -451,6 +451,22 @@
                     app:layout_constraintEnd_toEndOf="parent"
                     app:layout_constraintTop_toTopOf="parent" />
 
+            <ProgressBar
+                    android:id="@+id/header_play_pause_buffering"
+                    style="?android:attr/progressBarStyle"
+                    android:layout_width="56dp"
+                    android:layout_height="56dp"
+                    android:clickable="false"
+                    android:focusable="false"
+                    android:importantForAccessibility="no"
+                    android:indeterminate="true"
+                    android:indeterminateTint="@color/mini_player_accent"
+                    android:visibility="gone"
+                    app:layout_constraintBottom_toBottomOf="@id/header_play_pause"
+                    app:layout_constraintEnd_toEndOf="@id/header_play_pause"
+                    app:layout_constraintStart_toStartOf="@id/header_play_pause"
+                    app:layout_constraintTop_toTopOf="@id/header_play_pause" />
+
             <androidx.constraintlayout.widget.Barrier
                     android:id="@+id/barrier"
                     android:layout_width="0dp"
@@ -553,6 +569,47 @@
                 app:layout_constraintBottom_toBottomOf="@id/cover_media_switcher"
                 app:layout_constraintStart_toStartOf="@id/cover_media_switcher"
                 app:layout_constraintEnd_toEndOf="@id/cover_media_switcher" />
+
+        <LinearLayout
+                android:id="@+id/player_buffering_indicator"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:background="@drawable/player_buffering_pill_background"
+                android:clickable="false"
+                android:elevation="7dp"
+                android:focusable="false"
+                android:gravity="center_vertical"
+                android:importantForAccessibility="no"
+                android:orientation="horizontal"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="6dp"
+                android:visibility="gone"
+                app:layout_constraintBottom_toBottomOf="@id/cover_media_switcher"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent">
+
+            <ProgressBar
+                    style="?android:attr/progressBarStyleSmall"
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
+                    android:clickable="false"
+                    android:focusable="false"
+                    android:indeterminate="true"
+                    android:indeterminateTint="@android:color/white" />
+
+            <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:clickable="false"
+                    android:focusable="false"
+                    android:includeFontPadding="false"
+                    android:text="@string/player_buffering"
+                    android:textColor="@android:color/white"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+        </LinearLayout>
         <androidx.constraintlayout.widget.Guideline
                 android:id="@+id/cover_top"
                 android:layout_width="wrap_content"
@@ -933,13 +990,14 @@
         <ProgressBar
                 android:id="@+id/play_pause_buffering"
                 style="?android:attr/progressBarStyle"
-                android:layout_width="80dp"
-                android:layout_height="80dp"
+                android:layout_width="88dp"
+                android:layout_height="88dp"
                 android:clickable="false"
                 android:elevation="6dp"
                 android:focusable="false"
+                android:importantForAccessibility="no"
                 android:indeterminate="true"
-                android:indeterminateTint="#EF3831"
+                android:indeterminateTint="@android:color/white"
                 android:visibility="gone"
                 app:layout_constraintBottom_toBottomOf="@id/play_pause"
                 app:layout_constraintEnd_toEndOf="@id/play_pause"

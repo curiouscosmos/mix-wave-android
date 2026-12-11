@@ -237,7 +237,10 @@ class AudioPlayer : Fragment(), PlaylistAdapter.IPlayer, TextWatcher, IAudioPlay
         playlistModel.speed.observe(this@AudioPlayer) { showChips() }
         playlistModel.isBuffering.observe(this@AudioPlayer) { buffering ->
             if (::binding.isInitialized) {
-                binding.playPauseBuffering.visibility = if (buffering == true) View.VISIBLE else View.GONE
+                val visibility = if (buffering == true) View.VISIBLE else View.GONE
+                binding.playPauseBuffering.visibility = visibility
+                binding.playerBufferingIndicator.visibility = visibility
+                binding.headerPlayPauseBuffering.visibility = visibility
             }
         }
         playlistModel.bufferedPercent.observe(this@AudioPlayer) { percent ->

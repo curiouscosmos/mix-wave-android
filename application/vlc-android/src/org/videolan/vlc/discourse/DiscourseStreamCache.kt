@@ -37,6 +37,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.coroutineContext
 
 internal data class HttpByteRange(val start: Long, val end: Long) {
@@ -90,6 +91,22 @@ internal fun contiguousBufferedPercent(chunks: BitSet, fromByte: Long, contentLe
     return ((endByte * 100L) / contentLength).toInt().coerceIn(0, 100)
 }
 
+private const val READ_AHEAD_PLAYING_SECONDS = 300L
+private const val READ_AHEAD_PAUSED_SECONDS = 120L
+private const val MIN_READ_AHEAD_BYTES = 512L * 1024
+private const val MAX_READ_AHEAD_BYTES = 8L * 1024 * 1024
+private const val DEFAULT_FALLBACK_READ_AHEAD_PLAYING_BYTES = 2L * 1024 * 1024
+private const val DEFAULT_FALLBACK_READ_AHEAD_PAUSED_BYTES = 1L * 1024 * 1024
+
+internal fun computeReadAheadBytes(contentLength: Long, durationMs: Long, playing: Boolean): Long {
+    val fallback = if (playing) DEFAULT_FALLBACK_READ_AHEAD_PLAYING_BYTES else DEFAULT_FALLBACK_READ_AHEAD_PAUSED_BYTES
+    if (contentLength <= 0L || durationMs < 1_000L) return fallback
+    val targetSeconds = if (playing) READ_AHEAD_PLAYING_SECONDS else READ_AHEAD_PAUSED_SECONDS
+    val durationSeconds = durationMs / 1_000.0
+    val desired = ((targetSeconds / durationSeconds) * contentLength).toLong()
+    return desired.coerceIn(MIN_READ_AHEAD_BYTES, MAX_READ_AHEAD_BYTES)
+}
+
 /**
  * In-process localhost HTTP range proxy with chunked LRU disk caching and proactive read-ahead.
  * Keeps LibVLC reading from 127.0.0.1 while OkHttp handles slow/flaky networks with retries and
@@ -121,14 +138,20 @@ class DiscourseStreamCache internal constructor(
 
     @Volatile private var activeHash: String? = null
     @Volatile private var activeByteOffset: Long = 0L
+    @Volatile private var activeDurationMs: Long = 0L
+    @Volatile private var hasPlaybackClock: Boolean = false
     @Volatile private var activePlaying: Boolean = true
     private var prefetchHash: String? = null
     private var prefetchJob: Job? = null
     private var lastEvictionCheckMs: Long = 0L
     private var bytesWrittenSinceEviction: Long = 0L
+    private val waitingClients = AtomicInteger(0)
 
     private val mutableBufferedPercent = MutableStateFlow(0)
     val bufferedPercent: StateFlow<Int> = mutableBufferedPercent.asStateFlow()
+
+    private val mutableWaitingForNetwork = MutableStateFlow(false)
+    val isWaitingForNetwork: StateFlow<Boolean> = mutableWaitingForNetwork.asStateFlow()
 
     val isLocalProxyRunning: Boolean
         get() = !closed && port > 0 && serverSocket?.isClosed == false
@@ -141,21 +164,25 @@ class DiscourseStreamCache internal constructor(
      * Returns a localhost proxy URI for [remoteUrl], starting the proxy lazily on first use.
      * Returns null if the proxy cannot be started (caller should fall back to [remoteUrl]).
      */
-    fun proxyUri(remoteUrl: String): Uri? {
+    fun proxyUri(remoteUrl: String, durationMs: Long = 0L): Uri? {
         if (closed || !remoteUrl.startsWith("http", ignoreCase = true)) return null
         val boundPort = ensureServerStarted() ?: return null
         val hash = sha256Hex(remoteUrl)
         urlByHash[hash] = remoteUrl
         activeHash = hash
         activeByteOffset = 0L
+        activeDurationMs = durationMs.coerceAtLeast(0L)
+        hasPlaybackClock = false
         activePlaying = true
+        waitingClients.set(0)
+        mutableWaitingForNetwork.value = false
         val entry = getOrCreateEntry(hash, remoteUrl)
         mutableBufferedPercent.value = entry.bufferedPercentFrom(0L)
         scheduleReadAhead(entry)
         return Uri.parse("http://$LOOPBACK_HOST:$boundPort/stream/$sessionToken/$hash")
     }
 
-    /** Updates read-ahead aggressiveness (8 MB while playing, 4 MB while paused). */
+    /** Updates read-ahead aggressiveness (5 min while playing, 2 min while paused). */
     fun setPlaybackActive(playing: Boolean) {
         activePlaying = playing
         val hash = activeHash ?: return
@@ -165,12 +192,14 @@ class DiscourseStreamCache internal constructor(
 
     /**
      * Anchors read-ahead and buffered-percent reporting to the real playback position so
-     * demuxer header/trailer probes (e.g. ID3v1 at EOF) can never stall or hijack caching.
+     * demuxer probes or LibVLC's socket reads can never push caching ahead of the playhead.
      */
     fun updatePlaybackProgress(timeMs: Long, lengthMs: Long) {
         if (closed || lengthMs <= 0L) return
         val hash = activeHash ?: return
         val entry = entries[hash] ?: return
+        activeDurationMs = lengthMs
+        hasPlaybackClock = true
         val total = entry.contentLength
         if (total <= 0L) return
         val fraction = (timeMs.toDouble() / lengthMs.toDouble()).coerceIn(0.0, 1.0)
@@ -180,10 +209,26 @@ class DiscourseStreamCache internal constructor(
         scheduleReadAhead(entry)
     }
 
+    /** Returns true if the chunk containing [timeMs] is already cached locally on disk. */
+    fun isPositionCached(timeMs: Long, lengthMs: Long): Boolean {
+        if (closed || lengthMs <= 0L) return false
+        val hash = activeHash ?: return false
+        val entry = entries[hash] ?: return false
+        val total = entry.contentLength
+        if (total <= 0L) return false
+        val fraction = (timeMs.toDouble() / lengthMs.toDouble()).coerceIn(0.0, 1.0)
+        val bytePos = (fraction * total).toLong().coerceIn(0L, (total - 1L).coerceAtLeast(0L))
+        return entry.hasChunk((bytePos / chunkSize).toInt())
+    }
+
     /** Stops background read-ahead (e.g., when switching to a local file or stopping playback). */
     fun clearActiveStream() {
         activeHash = null
         activeByteOffset = 0L
+        activeDurationMs = 0L
+        hasPlaybackClock = false
+        waitingClients.set(0)
+        mutableWaitingForNetwork.value = false
         synchronized(prefetchLock) {
             prefetchJob?.cancel()
             prefetchJob = null
@@ -294,7 +339,7 @@ class DiscourseStreamCache internal constructor(
             if (method == "HEAD") return
 
             val isSmallProbe = requestedRange != null && range.length <= chunkSize && range.start > 0L
-            if (activeHash == hash && !isSmallProbe) {
+            if (activeHash == hash && !isSmallProbe && !hasPlaybackClock) {
                 activeByteOffset = range.start
                 mutableBufferedPercent.value = entry.bufferedPercentFrom(range.start)
                 scheduleReadAhead(entry)
@@ -304,7 +349,21 @@ class DiscourseStreamCache internal constructor(
             var pos = range.start
             while (!closed && pos <= range.end) {
                 val chunkIndex = (pos / chunkSize).toInt()
-                val cached = runBlocking { ensureChunk(entry, chunkIndex) }
+                val needsNetwork = activeHash == hash && !isSmallProbe && !entry.hasChunk(chunkIndex)
+                val cached = if (needsNetwork) {
+                    waitingClients.incrementAndGet()
+                    mutableWaitingForNetwork.value = true
+                    try {
+                        runBlocking { ensureChunk(entry, chunkIndex) }
+                    } finally {
+                        if (waitingClients.decrementAndGet() <= 0) {
+                            waitingClients.set(0)
+                            mutableWaitingForNetwork.value = false
+                        }
+                    }
+                } else {
+                    runBlocking { ensureChunk(entry, chunkIndex) }
+                }
                 if (!cached) return
                 val offsetInChunk = (pos % chunkSize).toInt()
                 val maxInChunk = (chunkSize - offsetInChunk).toLong()
@@ -321,8 +380,8 @@ class DiscourseStreamCache internal constructor(
                 }
                 pos += read
                 if (activeHash == hash && !isSmallProbe) {
-                    activeByteOffset = pos
-                    mutableBufferedPercent.value = entry.bufferedPercentFrom(pos)
+                    if (!hasPlaybackClock) activeByteOffset = pos
+                    mutableBufferedPercent.value = entry.bufferedPercentFrom(activeByteOffset)
                     if (offsetInChunk + read >= chunkSize) scheduleReadAhead(entry)
                 }
             }
@@ -346,7 +405,7 @@ class DiscourseStreamCache internal constructor(
                     val totalChunks = ((entry.contentLength + chunkSize - 1L) / chunkSize).toInt()
                     while (isActive && !closed && activeHash == hash) {
                         val currentByte = activeByteOffset.coerceIn(0L, entry.contentLength)
-                        val aheadBytes = if (activePlaying) READ_AHEAD_PLAYING_BYTES else READ_AHEAD_PAUSED_BYTES
+                        val aheadBytes = computeReadAheadBytes(entry.contentLength, activeDurationMs, activePlaying)
                         val startChunk = (currentByte / chunkSize).toInt()
                         val endChunk = (((currentByte + aheadBytes).coerceAtMost(entry.contentLength) + chunkSize - 1L) / chunkSize)
                             .toInt().coerceAtMost(totalChunks)
@@ -586,6 +645,8 @@ class DiscourseStreamCache internal constructor(
 
     override fun close() {
         closed = true
+        waitingClients.set(0)
+        mutableWaitingForNetwork.value = false
         synchronized(prefetchLock) {
             prefetchJob?.cancel()
             prefetchJob = null
@@ -754,8 +815,6 @@ class DiscourseStreamCache internal constructor(
         private const val LOOPBACK_HOST = "127.0.0.1"
         internal const val DEFAULT_CHUNK_SIZE = 256 * 1024
         internal const val DEFAULT_MAX_CACHE_BYTES = 150L * 1024 * 1024
-        private const val READ_AHEAD_PLAYING_BYTES = 8L * 1024 * 1024
-        private const val READ_AHEAD_PAUSED_BYTES = 4L * 1024 * 1024
         private const val STREAM_COPY_BUFFER_BYTES = 64 * 1024
         private const val EVICTION_BYTES_THRESHOLD = 2L * 1024 * 1024
         private const val EVICTION_INTERVAL_MS = 15_000L

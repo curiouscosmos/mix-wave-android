@@ -404,7 +404,10 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
                     val resolved = if (hasRenderer()) resolveDiscourseUrl(audio.activeAudioUrl(useOriginal))?.let(Uri::parse)
                     else DiscourseDownloadStore(this@PlaybackService).playbackUri(audio, useOriginal)
                     if (!hasRenderer() && resolved?.scheme in listOf("http", "https")) {
-                        val proxied = streamCache.proxyUri(resolved.toString())
+                        val durationMs = length.takeIf { it > 0L }
+                            ?: audio.durationSeconds?.takeIf { it.isFinite() && it > 0 }?.times(1_000)?.toLong()
+                            ?: 0L
+                        val proxied = streamCache.proxyUri(resolved.toString(), durationMs)
                         if (proxied != null) {
                             isLocalProxy = true
                             proxied
@@ -999,6 +1002,11 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         lifecycleScope.launch {
             streamCache.bufferedPercent.collect { percent ->
                 playlistManager.player.bufferedPercent.value = percent
+            }
+        }
+        lifecycleScope.launch {
+            streamCache.isWaitingForNetwork.collect { waiting ->
+                playlistManager.player.setUpstreamWaiting(waiting)
             }
         }
 
@@ -2420,6 +2428,13 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
     @MainThread
     @JvmOverloads
     fun seek(time: Long, length: Double = this.length.toDouble(), fromUser: Boolean = false, fast: Boolean = false) {
+        if (!isVideoPlaying && length > 0.0) {
+            val lengthMs = length.toLong()
+            if ((isPlaying || isPlayRequested) && !streamCache.isPositionCached(time, lengthMs)) {
+                playlistManager.player.markSeekBuffering()
+            }
+            streamCache.updatePlaybackProgress(time, lengthMs)
+        }
         if (length > 0.0) this.setTime(time, fast) else {
             setPosition((time.toFloat() / NO_LENGTH_PROGRESS_MAX.toFloat()))
             publishState(time)

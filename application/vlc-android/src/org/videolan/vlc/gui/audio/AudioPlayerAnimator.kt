@@ -169,6 +169,11 @@ internal class AudioPlayerAnimator : IAudioPlayerAnimator, LifecycleObserver {
                 constraintSet.setVisibility(it, if (showTabletControls()) View.VISIBLE else View.GONE)
             }
             constraintSet.setVisibility(R.id.header_play_pause, if (showTabletControls()) View.GONE else View.VISIBLE)
+            constraintSet.setVisibilityMode(R.id.header_play_pause_buffering, ConstraintSet.VISIBILITY_MODE_IGNORE)
+        }
+        arrayOf(showPlaylistConstraint, hidePlaylistConstraint, hidePlaylistLandscapeConstraint).forEach { constraintSet ->
+            constraintSet.setVisibilityMode(R.id.play_pause_buffering, ConstraintSet.VISIBILITY_MODE_IGNORE)
+            constraintSet.setVisibilityMode(R.id.player_buffering_indicator, ConstraintSet.VISIBILITY_MODE_IGNORE)
         }
 
         hidePlaylistConstraint.setVisibility(R.id.songs_list, View.GONE)
@@ -351,6 +356,10 @@ internal class AudioPlayerAnimator : IAudioPlayerAnimator, LifecycleObserver {
         }
 
         val translationOffset = min(1f, max(0f, (slideOffset * 1.4f) - 0.2f))
+        binding.playPauseBuffering.alpha = slideOffset
+        binding.playerBufferingIndicator.alpha = if (showCover) slideOffset else 0F
+        binding.headerPlayPauseBuffering.alpha = 1 - slideOffset
+        binding.headerPlayPauseBuffering.translationY = translationOffset * 48.dp
         binding.playlistSearch.translationY = -(1 - translationOffset) * 48.dp
         binding.playlistSwitch.translationY = -(1 - translationOffset) * 48.dp
         binding.advFunction.translationY = -(1 - translationOffset) * 48.dp

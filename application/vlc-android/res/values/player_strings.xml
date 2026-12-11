@@ -13,4 +13,5 @@
     <string name="player_original_audio_on">Original audio</string>
     <string name="player_original_audio_off">Cleaned audio</string>
     <string name="player_original_audio_unavailable">Original audio is unavailable for this track</string>
+    <string name="player_buffering">Buffering…</string>
 </resources>

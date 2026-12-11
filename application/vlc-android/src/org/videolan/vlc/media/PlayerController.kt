@@ -54,6 +54,12 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
     private var cachedMediaOptions: List<String> = emptyList()
     private var lastTimeRealtimeMs: Long = 0L
     private var lastBufferingPct: Float = -1f
+    private var nativeBuffering: Boolean = false
+    private var upstreamWaiting: Boolean = false
+    private var clockStalled: Boolean = false
+    private var stallDetectJob: Job? = null
+    private val isStreamingInput: Boolean
+        get() = cachedMediaUri?.scheme in listOf("http", "https")
     var mediaplayer = newMediaPlayer()
         private set
     var switchToVideo = false
@@ -87,6 +93,42 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
 
     fun getMedia(): IMedia? = mediaplayer.media
 
+    private fun refreshBufferingState() {
+        val next = playRequested && (nativeBuffering || upstreamWaiting || clockStalled)
+        if (isBuffering.value != next) isBuffering.value = next
+    }
+
+    private fun cancelClockStallTimer() {
+        stallDetectJob?.cancel()
+        stallDetectJob = null
+    }
+
+    private fun resetClockStallTimer() {
+        cancelClockStallTimer()
+        if (!playRequested || !isPlaying() || !isStreamingInput) return
+        val generation = eventGeneration
+        stallDetectJob = launch {
+            delay(1_500L)
+            if (generation == eventGeneration && playRequested && isPlaying() && isStreamingInput) {
+                clockStalled = true
+                refreshBufferingState()
+            }
+        }
+    }
+
+    fun setUpstreamWaiting(waiting: Boolean) {
+        if (upstreamWaiting == waiting) return
+        upstreamWaiting = waiting
+        refreshBufferingState()
+    }
+
+    fun markSeekBuffering() {
+        if (!playRequested || !isStreamingInput) return
+        nativeBuffering = true
+        refreshBufferingState()
+        resetClockStallTimer()
+    }
+
     private fun runOnPlayer(block: (MediaPlayer) -> Unit) {
         val player = mediaplayer
         val generation = eventGeneration
@@ -108,9 +150,10 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
         pauseRequestedAt = 0L
         lastPlaybackProgress = SystemClock.elapsedRealtime()
         outputRestore = outputRestore?.let { it.first to false }
-        if (!isPlaying() && cachedMediaUri?.scheme in listOf("http", "https")) {
-            isBuffering.value = true
+        if (!isPlaying() && isStreamingInput) {
+            nativeBuffering = true
         }
+        refreshBufferingState()
         if (!mediaplayer.isReleased) {
             watchPlayback()
             runOnPlayer { player ->
@@ -122,7 +165,10 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
     fun pause(): Boolean {
         val canPauseNow = playRequested || isPlaying() || recoveringInput || isBuffering.value == true
         playRequested = false
-        isBuffering.value = false
+        nativeBuffering = false
+        clockStalled = false
+        cancelClockStallTimer()
+        refreshBufferingState()
         outputRestore = outputRestore?.let { it.first to true } ?: (getCurrentTime() to true)
         if (canPauseNow && !mediaplayer.isReleased && (pausable || !isPlaying())) {
             val wasPlaying = isPlaying()
@@ -144,7 +190,11 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
 
     fun stop() {
         playRequested = false
-        isBuffering.value = false
+        nativeBuffering = false
+        upstreamWaiting = false
+        clockStalled = false
+        cancelClockStallTimer()
+        refreshBufferingState()
         bufferedPercent.value = 0
         clearSourceFallback()
         cancelPlaybackWatchdog()
@@ -193,8 +243,11 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
         playRequested = !startPaused
         cachedMediaUri = mediaUri ?: runCatching { media.uri }.getOrNull()
         cachedMediaOptions = mediaOptions
-        val isStream = cachedMediaUri?.scheme in listOf("http", "https")
-        isBuffering.value = !startPaused && isStream
+        val isStream = isStreamingInput
+        nativeBuffering = !startPaused && isStream
+        clockStalled = false
+        cancelClockStallTimer()
+        refreshBufferingState()
         if (!isStream) bufferedPercent.value = 0
         // Pause after the input starts instead of relying on LibVLC's start-paused option.
         // A restored media keeps that option forever, so an early play() while the input is
@@ -276,7 +329,10 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
             replacement = null
             preserveSpeedOnInput = true
             outputRestore = time to paused
-            isBuffering.value = !paused && cachedMediaUri?.scheme in listOf("http", "https")
+            nativeBuffering = !paused && isStreamingInput
+            clockStalled = false
+            cancelClockStallTimer()
+            refreshBufferingState()
             listenToPlayer()
             // A stalled network input must not block the new local input or user controls.
             launch(Dispatchers.IO) {
@@ -358,7 +414,11 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
     @MainThread
     fun restart() {
         playRequested = false
-        isBuffering.value = false
+        nativeBuffering = false
+        upstreamWaiting = false
+        clockStalled = false
+        cancelClockStallTimer()
+        refreshBufferingState()
         bufferedPercent.value = 0
         cancelPlaybackWatchdog()
         outputRestore = null
@@ -591,7 +651,10 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
         outputRestore = time to restorePaused
         recoveringInput = true
         reconnectFailed = false
-        isBuffering.value = !restorePaused && uri?.scheme in listOf("http", "https")
+        nativeBuffering = !restorePaused && uri?.scheme in listOf("http", "https")
+        clockStalled = false
+        cancelClockStallTimer()
+        refreshBufferingState()
         listenToPlayer()
         ErrorReporter.error("PlayerController", "Main audio input stalled; reopening player (pause=$restorePaused)")
         if (restorePaused) onEvent(object : MediaPlayer.Event(MediaPlayer.Event.Paused) {})
@@ -777,11 +840,14 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
                     clearSourceFallback()
                     recoveringInput = false
                     reconnectFailed = false
-                    lastBufferingPct = 100f
-                    isBuffering.value = false
+                    if (lastBufferingPct < 0f || lastBufferingPct >= 100f) nativeBuffering = false
+                    clockStalled = false
                     if (!playRequested) {
                         playbackState = PlaybackStateCompat.STATE_PAUSED
                         outputRestore = null
+                        nativeBuffering = false
+                        cancelClockStallTimer()
+                        refreshBufferingState()
                         runOnPlayer { player -> if (player.hasMedia()) player.pause() }
                         cancelPlaybackWatchdog()
                         mediaplayerEventListener?.onEvent(object : MediaPlayer.Event(MediaPlayer.Event.Paused) {})
@@ -789,7 +855,9 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
                     }
                     playbackState = PlaybackStateCompat.STATE_PLAYING
                     lastTimeRealtimeMs = SystemClock.elapsedRealtime()
+                    refreshBufferingState()
                     watchPlayback()
+                    resetClockStallTimer()
                     outputRestore?.let { (time, paused) ->
                         outputRestore = null
                         if (time > 0L) {
@@ -804,7 +872,10 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
                 }
                 MediaPlayer.Event.Paused -> {
                     cancelPlaybackWatchdog()
-                    isBuffering.value = false
+                    cancelClockStallTimer()
+                    nativeBuffering = false
+                    clockStalled = false
+                    refreshBufferingState()
                     playbackState = PlaybackStateCompat.STATE_PAUSED
                 }
                 MediaPlayer.Event.Buffering -> {
@@ -813,11 +884,19 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
                         lastPlaybackProgress = SystemClock.elapsedRealtime()
                     }
                     lastBufferingPct = pct
-                    isBuffering.value = pct < 100f && playRequested
-                    if (pct >= 100f) lastTimeRealtimeMs = SystemClock.elapsedRealtime()
+                    nativeBuffering = pct < 100f
+                    if (pct >= 100f) {
+                        clockStalled = false
+                        lastTimeRealtimeMs = SystemClock.elapsedRealtime()
+                        resetClockStallTimer()
+                    }
+                    refreshBufferingState()
                 }
                 MediaPlayer.Event.EncounteredError -> {
-                    isBuffering.value = false
+                    cancelClockStallTimer()
+                    nativeBuffering = false
+                    clockStalled = false
+                    refreshBufferingState()
                     setPlaybackStopped()
                 }
                 MediaPlayer.Event.PausableChanged -> pausable = event.pausable
@@ -827,7 +906,10 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
                     val time = event.timeChanged
                     lastTime = time
                     lastTimeRealtimeMs = SystemClock.elapsedRealtime()
-                    if (isBuffering.value == true) isBuffering.value = false
+                    nativeBuffering = false
+                    clockStalled = false
+                    refreshBufferingState()
+                    resetClockStallTimer()
                     if ((time - (progress.value?.time ?: 0L)).absoluteValue > 950L) {
                         lastPlaybackProgress = lastTimeRealtimeMs
                         updateProgress(newTime = time)

@@ -91,8 +91,11 @@ internal fun MediaWrapper.configureDiscourseInput(
     // The native MPEG ES reader estimates VBR seek times, drifting away from timed captions.
     options += ":demux=avformat,any"
     if (isLocalProxy) {
-        // Local proxy handles remote retries and multi-minute disk read-ahead, so LibVLC can start snappily.
+        // Local proxy handles remote retries and time-based disk read-ahead, so keep LibVLC's
+        // internal prefetch small (512 KiB instead of 16 MiB) to prevent over-buffering.
         options += ":network-caching=1500"
+        options += ":prefetch-buffer-size=512"
+        options += ":prefetch-read-size=65536"
     } else if (!isLocalFile) {
         options += if (isMetered) ":network-caching=6000" else ":network-caching=4000"
         options += ":http-reconnect"
