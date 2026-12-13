@@ -843,14 +843,24 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
                     if (lastBufferingPct < 0f || lastBufferingPct >= 100f) nativeBuffering = false
                     clockStalled = false
                     if (!playRequested) {
-                        playbackState = PlaybackStateCompat.STATE_PAUSED
+                        val restoreTime = outputRestore?.first ?: 0L
                         outputRestore = null
+                        playbackState = PlaybackStateCompat.STATE_PAUSED
                         nativeBuffering = false
                         cancelClockStallTimer()
-                        refreshBufferingState()
-                        runOnPlayer { player -> if (player.hasMedia()) player.pause() }
                         cancelPlaybackWatchdog()
-                        mediaplayerEventListener?.onEvent(object : MediaPlayer.Event(MediaPlayer.Event.Paused) {})
+                        refreshBufferingState()
+                        runOnPlayer { player ->
+                            if (player.hasMedia()) {
+                                if (restoreTime > 0L && (player.time - restoreTime).absoluteValue > 500L) {
+                                    player.setTime(restoreTime)
+                                }
+                                player.pause()
+                            }
+                        }
+                        // Forward Playing to PlaylistManager so newMedia metadata & showAudioPlayer
+                        // still initialize on restored paused tracks; pausePending suppresses playback side effects.
+                        mediaplayerEventListener?.onEvent(event)
                         continue
                     }
                     playbackState = PlaybackStateCompat.STATE_PLAYING
