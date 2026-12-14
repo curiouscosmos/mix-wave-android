@@ -95,6 +95,8 @@ import kotlinx.coroutines.withContext
 import org.videolan.libvlc.FactoryManager
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.RendererItem
+import org.videolan.libvlc.interfaces.ILibVLC
+import org.videolan.libvlc.interfaces.ILibVLCFactory
 import org.videolan.libvlc.interfaces.IMedia
 import org.videolan.libvlc.interfaces.IMediaFactory
 import org.videolan.libvlc.interfaces.IVLCVout
@@ -289,7 +291,9 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
     private var popupManager: PopupManager? = null
 
     private val mediaFactory = FactoryManager.getFactory(IMediaFactory.factoryId) as IMediaFactory
+    private val libVLCFactory = FactoryManager.getFactory(ILibVLCFactory.factoryId) as ILibVLCFactory
     internal val streamCache by lazy { DiscourseStreamCache(this) }
+    private var mixerLibVlc: ILibVLC? = null
     private var mixerPlayer: MediaPlayer? = null
     private var mixerStartJob: Job? = null
     private var mixerFadeJob: Job? = null
@@ -308,8 +312,8 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         private set
     var mainAudioBoostLevel: Int = 0
         private set
-    val mainAudioBoostDb: Float
-        get() = boostPreAmpDbForLevel(mainAudioBoostLevel)
+    val mainAudioBoostVolume: Int
+        get() = boostVolumeForLevel(mainAudioBoostLevel)
     private lateinit var carConnection: CarConnection
     private var offlineHandoffJob: Job? = null
     private val listeningStats by lazy { PlaybackListeningStats(this) }
@@ -526,13 +530,8 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
                 if (playlistManager.player.isPausePending || !playlistManager.player.isPlayRequested) return@EventListener
                 streamCache.setPlaybackActive(true)
                 streamCache.updatePlaybackProgress(getTime(), length)
-                if (!isVideoPlaying) {
-                    playlistManager.player.setAudioBoostDb(mainAudioBoostDb)
-                    if (!playlistManager.browserAudioActive && !audioFocusHelper.isDucked && (volume == 0 || volume > 100)) {
-                        setVolume(100)
-                    }
-                } else {
-                    playlistManager.player.setAudioBoostDb(0f)
+                if (!isVideoPlaying && !playlistManager.browserAudioActive && !audioFocusHelper.isDucked) {
+                    setVolume(mainAudioBoostVolume)
                 }
                 audioFocusHelper.changeAudioFocus(true)
                 if (!wakeLock.isHeld) wakeLock.acquire()
@@ -2230,12 +2229,14 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         setMainAudioBoostLevel(nextAudioBoostLevel(mainAudioBoostLevel))
 
     private fun applyMainAudioBoost() {
-        val boostDb = if (isVideoPlaying) 0f else mainAudioBoostDb
-        playlistManager.player.setAudioBoostDb(boostDb)
-        // Keep LibVLC volume <= 100 so audiotrack never attaches global DynamicsProcessing,
-        // which would otherwise boost the background Audio Mixer too.
-        if (!isVideoPlaying && !playlistManager.browserAudioActive && !audioFocusHelper.isDucked && volume > 100) {
-            setVolume(100)
+        if (isVideoPlaying) return
+        val target = mainAudioBoostVolume
+        if (playlistManager.browserAudioActive) {
+            playlistManager.updatePreBrowserVolume(target)
+        } else if (audioFocusHelper.isDucked) {
+            audioFocusHelper.updateDuckedTargetVolume(target)
+        } else {
+            setVolume(target)
         }
     }
 
@@ -2283,8 +2284,32 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         }
     }
 
+    /**
+     * Keep the background Audio Mixer in its own LibVLC / Android audio session so session-level
+     * effects on the main player (such as DynamicsProcessing volume boost) never affect the mixer.
+     */
+    private fun getOrCreateMixerLibVlc(): ILibVLC {
+        mixerLibVlc?.let { return it }
+        val audioManager = getSystemService<AudioManager>()
+        var mixerSessionId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            audioManager?.generateAudioSessionId() ?: 0
+        } else 0
+        if (mixerSessionId != 0 && mixerSessionId == VLCOptions.audiotrackSessionId) {
+            mixerSessionId = audioManager?.generateAudioSessionId() ?: 0
+        }
+        val options = ArrayList<String>(4).apply {
+            add("--no-video")
+            add("--audio-resampler")
+            add("soxr")
+            if (mixerSessionId != 0) add("--audiotrack-session-id=$mixerSessionId")
+        }
+        return libVLCFactory.getFromOptions(applicationContext, options).also { mixerLibVlc = it }
+    }
+
     private fun loadAudioMixerMedia(mediaWrapper: MediaWrapper): MediaPlayer {
-        val player = mixerPlayer ?: MediaPlayer(VLCInstance.getInstance(this)).also { newPlayer ->
+        val mixerVlc = getOrCreateMixerLibVlc()
+        val player = mixerPlayer ?: MediaPlayer(mixerVlc).also { newPlayer ->
+            VLCOptions.getAout(settings)?.let { newPlayer.setAudioOutput(it) }
             newPlayer.setEventListener { event ->
                 when (event.type) {
                     // A mixer that finishes opening after the main player paused must not
@@ -2303,7 +2328,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
             }
             mixerPlayer = newPlayer
         }
-        val media = mediaFactory.getFromUri(VLCInstance.getInstance(this), mediaWrapper.uri)
+        val media = mediaFactory.getFromUri(mixerVlc, mediaWrapper.uri)
         if (mixerLoop) media.addOption(":input-repeat=65535")
         player.media = media
         media.release()
@@ -2410,6 +2435,8 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
 
     private fun releaseAudioMixer() {
         releaseAudioMixerPlayer()
+        mixerLibVlc?.release()
+        mixerLibVlc = null
         mixerMedia = null
         mixerEnabled = false
     }
@@ -2640,11 +2667,11 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         fun nextAudioBoostLevel(current: Int): Int =
             (current.coerceIn(0, MAX_AUDIO_BOOST_LEVEL) + 1) % (MAX_AUDIO_BOOST_LEVEL + 1)
 
-        fun boostPreAmpDbForLevel(level: Int): Float = when (level.coerceIn(0, MAX_AUDIO_BOOST_LEVEL)) {
-            1 -> 6f
-            2 -> 12f
-            3 -> 18f
-            else -> 0f
+        fun boostVolumeForLevel(level: Int): Int = when (level.coerceIn(0, MAX_AUDIO_BOOST_LEVEL)) {
+            1 -> 135
+            2 -> 170
+            3 -> 200
+            else -> 100
         }
 
         val serviceFlow = MutableStateFlow<PlaybackService?>(null)

@@ -58,6 +58,13 @@ class VLCAudioFocusHelper(private val service: PlaybackService) {
     internal val isDucked: Boolean
         get() = lossTransientVolume > 0
 
+    internal fun updateDuckedTargetVolume(targetVolume: Int) {
+        if (lossTransientVolume > 0) {
+            lossTransientVolume = targetVolume
+            service.setVolume((lossTransientVolume / 3).coerceAtLeast(1))
+        }
+    }
+
     private fun restoreDuckedVolume() {
         if (lossTransientVolume > 0) {
             service.setVolume(lossTransientVolume)
