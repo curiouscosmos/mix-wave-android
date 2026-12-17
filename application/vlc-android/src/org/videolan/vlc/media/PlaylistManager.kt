@@ -148,7 +148,15 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
     }
 
     private val medialibrary by lazy(LazyThreadSafetyMode.NONE) { Medialibrary.getInstance() }
-    val player by lazy(LazyThreadSafetyMode.NONE) { PlayerController(service.applicationContext) }
+    private val playerLazy = lazy(LazyThreadSafetyMode.NONE) {
+        PlayerController(service.applicationContext).apply {
+            setVolume(service.mainAudioBoostVolume)
+        }
+    }
+    val player: PlayerController
+        get() = playerLazy.value
+    val isPlayerInitialized: Boolean
+        get() = playerLazy.isInitialized()
     private val settings by lazy(LazyThreadSafetyMode.NONE) { Settings.getInstance(service) }
     private val ctx by lazy(LazyThreadSafetyMode.NONE) { service.applicationContext }
     private val discoursePlaybackStore by lazy(LazyThreadSafetyMode.NONE) { DiscoursePlaybackStore(ctx) }

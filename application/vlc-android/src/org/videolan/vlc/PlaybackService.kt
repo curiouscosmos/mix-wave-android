@@ -648,15 +648,15 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
 
     val speed: Float
         @MainThread
-        get() = playlistManager.player.speed.value ?: 1.0F
+        get() = if (playlistManager.isPlayerInitialized) playlistManager.player.speed.value ?: 1.0F else 1.0F
 
     val isPlaying: Boolean
         @MainThread
-        get() = playlistManager.player.isPlaying()
+        get() = playlistManager.isPlayerInitialized && playlistManager.player.isPlaying()
 
     val isPlayRequested: Boolean
         @MainThread
-        get() = playlistManager.player.isPlayRequested
+        get() = playlistManager.isPlayerInitialized && playlistManager.player.isPlayRequested
 
     val isBuffering: LiveData<Boolean>
         get() = playlistManager.player.isBuffering
@@ -664,19 +664,19 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
     val bufferedPercent: LiveData<Int>
         get() = playlistManager.player.bufferedPercent
 
-    fun interpolatedTime(): Long = playlistManager.player.interpolatedTime()
+    fun interpolatedTime(): Long = if (playlistManager.isPlayerInitialized) playlistManager.player.interpolatedTime() else 0L
 
     val isSeekable: Boolean
         @MainThread
-        get() = playlistManager.player.seekable
+        get() = playlistManager.isPlayerInitialized && playlistManager.player.seekable
 
     val isPausable: Boolean
         @MainThread
-        get() = playlistManager.player.pausable
+        get() = playlistManager.isPlayerInitialized && playlistManager.player.pausable
 
     val isPaused: Boolean
         @MainThread
-        get() = playlistManager.player.isPaused()
+        get() = playlistManager.isPlayerInitialized && playlistManager.player.isPaused()
 
     val isShuffling: Boolean
         @MainThread
@@ -706,7 +706,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
 
     val isVideoPlaying: Boolean
         @MainThread
-        get() = playlistManager.player.isVideoPlaying()
+        get() = playlistManager.isPlayerInitialized && playlistManager.player.isVideoPlaying()
 
     val album: String?
         @MainThread
@@ -1000,12 +1000,12 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         restoreMainAudioBoost()
         lifecycleScope.launch {
             streamCache.bufferedPercent.collect { percent ->
-                playlistManager.player.bufferedPercent.value = percent
+                if (playlistManager.isPlayerInitialized) playlistManager.player.bufferedPercent.value = percent
             }
         }
         lifecycleScope.launch {
             streamCache.isWaitingForNetwork.collect { waiting ->
-                playlistManager.player.setUpstreamWaiting(waiting)
+                if (playlistManager.isPlayerInitialized) playlistManager.player.setUpstreamWaiting(waiting)
             }
         }
 
@@ -1049,7 +1049,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         registerReceiverCompat(downloadReceiver, IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE), true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             carConnection = CarConnection(this)
-            carConnection.type.observeForever {
+            carConnection.type.observe(this) {
                 if (it != null) executeUpdate(true)
             }
         }
@@ -1361,7 +1361,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
         publishState(time)
     }
 
-    fun getTime() = playlistManager.player.getCurrentTime()
+    fun getTime() = if (playlistManager.isPlayerInitialized) playlistManager.player.getCurrentTime() else 0L
 
     fun onMediaPlayerEvent(event: MediaPlayer.Event) = mediaPlayerListener.onEvent(event)
 
@@ -1671,7 +1671,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
                 }
             }
         }
-        pscb.setState(state, time, if (isPaused) 0f else playlistManager.player.getRate())
+        pscb.setState(state, time, if (isPaused || !playlistManager.isPlayerInitialized) 0f else playlistManager.player.getRate())
         pscb.setActiveQueueItemId(playlistManager.currentIndex.toLong())
         val repeatType = PlaylistManager.repeating.value
         val podcastMode = isPodcastMode
@@ -2212,7 +2212,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
 
     private fun restoreMainAudioBoost() {
         mainAudioBoostLevel = settings.getInt(KEY_MAIN_AUDIO_BOOST_LEVEL, 0).coerceIn(0, MAX_AUDIO_BOOST_LEVEL)
-        applyMainAudioBoost()
+        if (playlistManager.isPlayerInitialized) applyMainAudioBoost()
     }
 
     @MainThread
@@ -2601,6 +2601,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
                     if (reload && !medialibrary.isWorking) applicationContext.reloadLibrary()
                 } catch (e: RuntimeException) {
                     ErrorReporter.error(TAG, "Failed to load children for $parentId", e)
+                    result.sendResult(emptyList())
                 }
             }
         }
@@ -2616,6 +2617,7 @@ class PlaybackService : MediaBrowserServiceCompat(), LifecycleOwner, CoroutineSc
                     result.sendResult(MediaSessionBrowser.search(applicationContext, query, rootHints))
                 } catch (e: RuntimeException) {
                     ErrorReporter.error(TAG, "Failed to search for $query", e)
+                    result.sendResult(emptyList())
                 }
             }
         }
