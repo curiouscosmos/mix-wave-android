@@ -43,10 +43,12 @@ class TracksProvider(val parent : MediaLibraryItem?, context: Context, model: So
     override val isAudioPermDependant = true
 
     init {
-        sort = Settings.getInstance(context).getInt(sortKey, Medialibrary.SORT_DEFAULT)
-        desc = Settings.getInstance(context).getBoolean("${sortKey}_desc", parent is Artist)
-        onlyFavorites = Settings.getInstance(context).getBoolean("${sortKey}_only_favs", false)
+        val settings = Settings.getInstance(context)
+        sort = settings.getInt(sortKey, Medialibrary.SORT_DEFAULT)
+        desc = settings.getBoolean("${sortKey}_desc", parent == null || parent is Artist)
+        onlyFavorites = settings.getBoolean("${sortKey}_only_favs", false)
         if (sort == Medialibrary.SORT_DEFAULT) sort = when (parent) {
+            null -> Medialibrary.SORT_LASTMODIFICATIONDATE
             is Artist -> Medialibrary.SORT_ALBUM
             is Album -> Medialibrary.TrackId
             else -> Medialibrary.SORT_ALPHA
