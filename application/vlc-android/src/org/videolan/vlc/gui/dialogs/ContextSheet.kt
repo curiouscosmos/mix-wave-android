@@ -153,6 +153,7 @@ class ContextSheet : VLCBottomSheetDialogFragment() {
 
     private fun populateMenuItems(flags: FlagSet<ContextOption>) = mutableListOf<CtxMenuItem>().apply {
 
+        if (flags.contains(CTX_ADD_TO_AUDIO_MIXER)) add(Simple(CTX_ADD_TO_AUDIO_MIXER, getString(R.string.add_to_audio_mixer), R.drawable.ic_playasaudio_on))
         if (flags.contains(CTX_PLAY)) add(Simple(CTX_PLAY, getString(R.string.play), R.drawable.ic_play))
         if (flags.contains(CTX_QUICK_PLAY)) add(Simple(CTX_QUICK_PLAY, getString(R.string.quick_play), R.drawable.ic_play))
         if (flags.contains(CTX_PLAY_SHUFFLE)) add(Simple(CTX_PLAY_SHUFFLE, getString(R.string.shuffle_play), R.drawable.ic_shuffle))
@@ -163,7 +164,6 @@ class ContextSheet : VLCBottomSheetDialogFragment() {
         if (flags.contains(CTX_PLAY_NEXT)) add(Simple(CTX_PLAY_NEXT, getString(R.string.insert_next), R.drawable.ic_play_next))
         if (flags.contains(CTX_DOWNLOAD_SUBTITLES) && VlcMigrationHelper.isLolliPopOrLater) add(Simple(CTX_DOWNLOAD_SUBTITLES, getString(R.string.download_subtitles), R.drawable.ic_download_subtitles))
         if (flags.contains(CTX_INFORMATION)) add(Simple(CTX_INFORMATION, getString(R.string.info), R.drawable.ic_information))
-        if (flags.contains(CTX_ADD_TO_AUDIO_MIXER)) add(Simple(CTX_ADD_TO_AUDIO_MIXER, getString(R.string.add_to_audio_mixer), R.drawable.ic_playasaudio_on))
         if (flags.contains(CTX_ADD_TO_PLAYLIST)) add(Simple(CTX_ADD_TO_PLAYLIST, getString(R.string.add_to_playlist), R.drawable.ic_add_to_playlist))
         if (flags.contains(CTX_SET_RINGTONE) && AndroidDevices.isPhone) add(Simple(CTX_SET_RINGTONE, getString(R.string.set_song), R.drawable.ic_set_ringtone))
         if (flags.contains(CTX_FAV_ADD)) add(Simple(CTX_FAV_ADD, getString(R.string.favorites_add), R.drawable.ic_fav_add))
