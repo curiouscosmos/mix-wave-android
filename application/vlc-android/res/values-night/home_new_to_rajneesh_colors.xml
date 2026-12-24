@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="home_starter_surface">#1B131D</color>
+    <color name="home_starter_border">#6B4E56</color>
+    <color name="home_starter_banner_scrim_start">#D91B131D</color>
+    <color name="home_starter_banner_scrim_center">#8C1B131D</color>
+    <color name="home_starter_banner_scrim_end">#1A1B131D</color>
+    <color name="home_starter_banner_fade_bottom">#1B131D</color>
+    <color name="home_starter_compass_fill">#591A1219</color>
+    <color name="home_starter_compass_stroke">#EEDAB8</color>
+    <color name="home_starter_compass_tint">#EEDAB8</color>
+    <color name="home_starter_eyebrow">#F0E2D4</color>
+    <color name="home_starter_headline">#FFFFFF</color>
+    <color name="home_starter_subtitle">#E5D7CC</color>
+</resources>

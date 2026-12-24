@@ -41,6 +41,7 @@ import org.videolan.vlc.discourse.Discourse
 import org.videolan.vlc.discourse.DiscourseAudio
 import org.videolan.vlc.discourse.DiscourseDownloadStore
 import org.videolan.vlc.discourse.playDiscourseAudio
+import org.videolan.vlc.discourse.playDiscourseAudios
 import org.videolan.vlc.discourse.resolveDiscourseUrl
 import org.videolan.vlc.gui.helpers.BitmapUtil
 import org.videolan.vlc.gui.helpers.UiTools
@@ -51,6 +52,7 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
     private val model: HomeViewModel by activityViewModels()
     private lateinit var rows: HomeAdapter
     private val imageJobs = HashMap<View, Job>()
+    private val starterPlayJobs = HashMap<String, Job>()
     private val horizontalStates = HashMap<String, android.os.Parcelable?>()
     private lateinit var likesUi: DiscourseLikesUi
     private val progressCards = HashMap<View, Pair<String, Int?>>()
@@ -83,6 +85,10 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
     }
     private fun unbind(card: View) {
         imageJobs.remove(card)?.cancel()
+        card.findViewById<View>(R.id.home_starter_banner_image)?.let { imageJobs.remove(it)?.cancel() }
+        card.findViewById<LinearLayout>(R.id.home_starter_cards)?.let { container ->
+            for (i in 0 until container.childCount) imageJobs.remove(container.getChildAt(i))?.cancel()
+        }
         likesUi.unbind(card)
         card.setTag(R.id.continue_listening_label, null)
         progressCards.remove(card)?.let { (id, count) ->
@@ -96,6 +102,8 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
         recycler?.adapter = null
         imageJobs.values.forEach { it.cancel() }
         imageJobs.clear()
+        starterPlayJobs.values.forEach { it.cancel() }
+        starterPlayJobs.clear()
         progressCards.clear()
         audioCards.clear()
         discourseCards.clear()
@@ -120,10 +128,12 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
         renderRows()
         model.scrollState?.let { list.layoutManager?.onRestoreInstanceState(it) }
         val swipe = view.findViewById<SwipeRefreshLayout>(R.id.all_stats_swipe)
-        swipe.setOnRefreshListener { model.refreshHistory(); model.loadWeekly(true) }
+        swipe.setOnRefreshListener { model.refreshHistory(); model.loadWeekly(true); model.loadStarterDiscourses(true) }
         model.refreshing.observe(viewLifecycleOwner) { swipe.isRefreshing = it }
         model.recentDiscourses.observe(viewLifecycleOwner) { renderRows() }
         model.recentTracks.observe(viewLifecycleOwner) { renderRows() }
+        model.showNewToRajneesh.observe(viewLifecycleOwner) { renderRows() }
+        model.starterDiscourses.observe(viewLifecycleOwner) { renderRows() }
         model.showListeningStats.observe(viewLifecycleOwner) { renderRows() }
         model.weekListeningMs.observe(viewLifecycleOwner) { renderRows() }
         model.weeklyDiscourses.observe(viewLifecycleOwner) { renderRows() }
@@ -203,6 +213,17 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
         }
         fun discourse(item: Discourse) = HomeRow(item.id, 1, discourse = item,
             metadata = getString(R.string.discourse_track_count, item.totalTracks))
+        if (model.showNewToRajneesh.value == true) {
+            model.starterDiscourses.value.orEmpty().takeIf { it.isNotEmpty() }?.let { items ->
+                val overlapsHero = result.size == 1
+                result += HomeRow(
+                    "new_to_rajneesh",
+                    7,
+                    metadata = if (overlapsHero) "overlap" else "",
+                    children = items.map { discourse(it) }
+                )
+            }
+        }
         model.recentDiscourses.value.orEmpty().takeIf { it.isNotEmpty() }?.let { items ->
             heading("recent_discourses", R.string.recently_played_discourses)
             result += HomeRow("recent_discourses_list", 3, children = items.map { discourse(it) })
@@ -272,6 +293,9 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
                 }
                 2 -> createTrackRow(parent)
                 6 -> layoutInflater.inflate(R.layout.home_listening_stats_card, parent, false)
+                7 -> layoutInflater.inflate(R.layout.home_new_to_rajneesh, parent, false).apply {
+                    clipToOutline = true
+                }
                 else -> layoutInflater.inflate(R.layout.home_horizontal_row, parent, false).apply {
                     val list = findViewById<RecyclerView>(R.id.home_horizontal_list)
                     list.layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false).apply {
@@ -334,6 +358,7 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
                     setPadding(dp(16), if (row.metadata == "first") 0 else dp(24), dp(16), dp(8))
                 }
                 1 -> bindDiscourseCard(card, row.discourse!!, row.metadata)
+                7 -> bindNewToRajneeshSection(card, row)
                 6 -> {
                     card.findViewById<TextView>(R.id.home_listening_stats_title).text = row.title
                     card.findViewById<TextView>(R.id.home_listening_stats_detail).text = row.metadata
@@ -528,6 +553,93 @@ class RecentlyPlayedDiscoursesFragment : Fragment(R.layout.recently_played_disco
         row.findViewById<View>(R.id.discourse_track_number).isVisible = false
         row.findViewById<View>(R.id.discourse_track_download).isVisible = false
         return row
+    }
+
+    private fun bindNewToRajneeshSection(card: View, row: HomeRow) {
+        (card.layoutParams as? RecyclerView.LayoutParams)?.let { params ->
+            val targetTopMargin = if (row.metadata == "overlap") -dp(20) else dp(12)
+            if (params.topMargin != targetTopMargin) {
+                params.topMargin = targetTopMargin
+                card.layoutParams = params
+            }
+        }
+        val bannerImage = card.findViewById<ImageView>(R.id.home_starter_banner_image)
+        if (bannerImage.drawable == null) {
+            imageJobs.remove(bannerImage)?.cancel()
+            imageJobs[bannerImage] = viewLifecycleOwner.lifecycleScope.launch {
+                val targetWidth = bannerImage.width.takeIf { it > 0 }
+                    ?: bannerImage.resources.displayMetrics.widthPixels
+                val targetHeight = (targetWidth * 420 / 1200).coerceAtLeast(dp(116))
+                val bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    BitmapUtil.decodeSampledAsset(
+                        bannerImage.context.assets,
+                        "images/images/home_new_to_rajneesh_banner.jpg",
+                        targetWidth,
+                        targetHeight
+                    )
+                }
+                currentCoroutineContext().ensureActive()
+                bitmap?.let { bannerImage.setImageBitmap(it) }
+            }
+        }
+        val container = card.findViewById<LinearLayout>(R.id.home_starter_cards)
+        for (i in 0 until container.childCount) imageJobs.remove(container.getChildAt(i))?.cancel()
+        container.removeAllViews()
+        row.children.forEachIndexed { index, child ->
+            val discourse = child.discourse ?: return@forEachIndexed
+            val itemView = layoutInflater.inflate(R.layout.home_starter_discourse_card, container, false)
+            (itemView.layoutParams as? LinearLayout.LayoutParams)?.topMargin = if (index == 0) dp(2) else dp(10)
+            itemView.findViewById<TextView>(R.id.discourse_title).text = discourse.title
+            itemView.findViewById<TextView>(R.id.starter_discourse_tracks).apply {
+                val hasTracks = discourse.totalTracks > 0
+                isVisible = hasTracks
+                if (hasTracks) text = getString(R.string.discourse_track_count, discourse.totalTracks)
+            }
+            val lang = discourse.language.trim()
+            val loc = discourseCardLocation(discourse.location)
+            itemView.findViewById<TextView>(R.id.discourse_language).apply {
+                isVisible = lang.isNotEmpty()
+                if (lang.isNotEmpty()) text = lang.replaceFirstChar(Char::uppercase)
+            }
+            itemView.findViewById<TextView>(R.id.discourse_location).apply {
+                isVisible = loc != null
+                if (loc != null) text = loc
+            }
+            itemView.findViewById<View>(R.id.starter_discourse_badges).isVisible = lang.isNotEmpty() || loc != null
+            loadStatsImage(itemView, itemView.findViewById(R.id.discourse_image), discourse.thumbnailUrl)
+            itemView.setOnClickListener {
+                (parentFragment as? HomeFragment)?.openDiscourse(discourse)
+            }
+            val playButton = itemView.findViewById<View>(R.id.starter_discourse_play)
+            playButton.contentDescription = "${getString(R.string.play)} ${discourse.title}"
+            playButton.setOnClickListener {
+                playStarterDiscourse(discourse, playButton)
+            }
+            val accessibleMeta = listOfNotNull(
+                discourse.title,
+                if (discourse.totalTracks > 0) getString(R.string.discourse_track_count, discourse.totalTracks) else null,
+                lang.takeIf { it.isNotEmpty() }?.replaceFirstChar(Char::uppercase),
+                loc
+            ).joinToString(". ")
+            itemView.contentDescription = accessibleMeta
+            container.addView(itemView)
+        }
+    }
+
+    private fun playStarterDiscourse(discourse: Discourse, button: View) {
+        if (starterPlayJobs[discourse.id]?.isActive == true) return
+        button.isEnabled = false
+        starterPlayJobs[discourse.id] = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val tracks = model.loadStarterTracks(discourse.id)
+                currentCoroutineContext().ensureActive()
+                if (tracks.isNotEmpty()) requireContext().playDiscourseAudios(tracks, 0)
+                else (parentFragment as? HomeFragment)?.openDiscourse(discourse)
+            } finally {
+                button.isEnabled = true
+                starterPlayJobs.remove(discourse.id)
+            }
+        }
     }
 
     private fun bindDiscourseCard(card: View, discourse: Discourse, metadata: String) {

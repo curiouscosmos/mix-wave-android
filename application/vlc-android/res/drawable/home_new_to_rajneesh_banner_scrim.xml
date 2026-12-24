@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <gradient
+                android:angle="0"
+                android:startColor="@color/home_starter_banner_scrim_start"
+                android:centerColor="@color/home_starter_banner_scrim_center"
+                android:endColor="@color/home_starter_banner_scrim_end"
+                android:centerX="0.58" />
+        </shape>
+    </item>
+    <item>
+        <shape>
+            <gradient
+                android:angle="270"
+                android:startColor="#00000000"
+                android:centerColor="#00000000"
+                android:centerY="0.62"
+                android:endColor="@color/home_starter_banner_fade_bottom" />
+        </shape>
+    </item>
+</layer-list>

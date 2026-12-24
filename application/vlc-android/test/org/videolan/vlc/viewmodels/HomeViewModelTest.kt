@@ -101,4 +101,64 @@ class HomeViewModelTest : BaseTest() {
             assertFalse(model.refreshing.value!!)
         } finally { store.clear() }
     }
+
+    @Test fun newToRajneeshVisibilityFollowsTrackCountOrInstallWindow() {
+        val now = 10_000_000_000L
+        val tenDaysAgo = now - 10L * 24L * 60L * 60L * 1000L
+        val justUnder48hAgo = now - NEW_USER_INSTALL_WINDOW_MS + 60_000L
+        val exactly48hAgo = now - NEW_USER_INSTALL_WINDOW_MS
+
+        assertTrue(shouldShowNewToRajneesh(0, tenDaysAgo, now))
+        assertTrue(shouldShowNewToRajneesh(1, tenDaysAgo, now))
+        assertTrue(shouldShowNewToRajneesh(2, justUnder48hAgo, now))
+        assertTrue(shouldShowNewToRajneesh(5, justUnder48hAgo, now))
+        assertFalse(shouldShowNewToRajneesh(2, exactly48hAgo, now))
+        assertFalse(shouldShowNewToRajneesh(5, tenDaysAgo, now))
+        assertFalse(shouldShowNewToRajneesh(2, 0L, now))
+    }
+
+    @Test fun homeViewModelLoadsStarterDiscoursesOnlyWhenEligible() {
+        val settings = Settings.getInstance(context)
+        settings.edit().putBoolean(PLAYBACK_HISTORY, true).commit()
+        val now = 10_000_000_000L
+        val oldInstall = now - 10L * 24L * 60L * 60L * 1000L
+        val track1 = HomeTrack("t1", "Track 1", "Sub", null)
+        val track2 = HomeTrack("t2", "Track 2", "Sub", null)
+
+        var ineligibleLoads = 0
+        val ineligibleModel = HomeViewModel(
+            application,
+            historyLoader = { emptyList<Discourse>() to listOf(track1, track2) },
+            starterLoader = { ineligibleLoads++; listOf(discourse("starter")) },
+            firstInstallTimeProvider = { oldInstall },
+            nowProvider = { now }
+        )
+        val ineligibleStore = ViewModelStore().apply { put("home", ineligibleModel) }
+        try {
+            ineligibleModel.refreshHistory()
+            assertFalse(ineligibleModel.showNewToRajneesh.value!!)
+            assertTrue(ineligibleModel.starterDiscourses.value!!.isEmpty())
+            assertEquals(0, ineligibleLoads)
+        } finally { ineligibleStore.clear() }
+
+        var eligibleLoads = 0
+        val expected = listOf(
+            discourse(NEW_TO_RAJNEESH_DISCOURSE_IDS[0]),
+            discourse(NEW_TO_RAJNEESH_DISCOURSE_IDS[1])
+        )
+        val eligibleModel = HomeViewModel(
+            application,
+            historyLoader = { emptyList<Discourse>() to listOf(track1) },
+            starterLoader = { eligibleLoads++; expected },
+            firstInstallTimeProvider = { oldInstall },
+            nowProvider = { now }
+        )
+        val eligibleStore = ViewModelStore().apply { put("home", eligibleModel) }
+        try {
+            eligibleModel.refreshHistory()
+            assertTrue(eligibleModel.showNewToRajneesh.value!!)
+            assertEquals(expected, eligibleModel.starterDiscourses.value)
+            assertEquals(1, eligibleLoads)
+        } finally { eligibleStore.clear() }
+    }
 }

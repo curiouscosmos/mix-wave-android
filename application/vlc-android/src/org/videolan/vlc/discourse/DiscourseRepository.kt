@@ -5,9 +5,13 @@ import android.widget.Toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import org.videolan.tools.ErrorReporter
 import org.videolan.vlc.R
 import com.squareup.moshi.Moshi
@@ -176,6 +180,87 @@ class DiscourseRepository(
             )
     }
 
+    /**
+     * Fetches curated starter discourses by ID using stale-while-revalidate caching. Reconstructs
+     * each discourse from its track list and enriches it with server metadata (e.g. location) when
+     * available from the catalogue search endpoint.
+     */
+    fun getStarterDiscoursesSwr(
+        ids: List<String>,
+        forceRefresh: Boolean = false
+    ): Flow<List<Discourse>> = flow {
+        val cached = settings.getString(KEY_STARTER_DISCOURSES, null)?.let { json ->
+            runCatching { sharedDiscourseListAdapter.fromJson(json).orEmpty() }.getOrDefault(emptyList())
+        }.orEmpty()
+        val cachedById = cached.associateBy { it.id }
+        val orderedCached = ids.mapNotNull { cachedById[it] }
+        if (!forceRefresh && orderedCached.isNotEmpty()) emit(orderedCached)
+        try {
+            val fresh = coroutineScope {
+                ids.map { id ->
+                    async { resolveStarterDiscourse(id, forceRefresh) }
+                }.awaitAll().filterNotNull()
+            }
+            if (fresh.isNotEmpty()) {
+                saveStats(KEY_STARTER_DISCOURSES, sharedDiscourseListAdapter, fresh)
+                if (fresh != orderedCached || forceRefresh || orderedCached.isEmpty()) emit(fresh)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            ErrorReporter.error("DiscourseRepository", "API request failed", error)
+            if (orderedCached.isNotEmpty() && forceRefresh) emit(orderedCached)
+        }
+    }
+
+    suspend fun getStarterDiscourseTracks(discourseId: String): List<DiscourseAudio> {
+        starterTracksCache[discourseId]?.takeIf { it.isNotEmpty() }?.let { return it }
+        return safely(emptyList()) {
+            api.discourseAudios(discourseId, cacheControl(false)).data.also { tracks ->
+                if (tracks.isNotEmpty()) starterTracksCache[discourseId] = tracks
+            }
+        }
+    }
+
+    private suspend fun resolveStarterDiscourse(discourseId: String, forceRefresh: Boolean): Discourse? {
+        val response = try {
+            api.discourseAudios(discourseId, cacheControl(forceRefresh))
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            ErrorReporter.error("DiscourseRepository", "Starter discourse request failed: $discourseId", error)
+            return null
+        }
+        val tracks = response.data
+        val first = tracks.firstOrNull() ?: return null
+        starterTracksCache[discourseId] = tracks
+        val tracksCount = maxOf(response.meta.totalRecords, tracks.size)
+        val enriched = try {
+            api.discourses(
+                page = 1,
+                search = first.discourseName.cleanQuery(),
+                cacheControl = cacheControl(forceRefresh)
+            ).data.firstOrNull { it.id == discourseId }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+        return enriched?.copy(totalTracks = maxOf(enriched.totalTracks, tracksCount))
+            ?: recentlyPlayedDiscourses.firstOrNull { it.id == discourseId }?.copy(totalTracks = tracksCount)
+            ?: Discourse(
+                id = discourseId,
+                title = first.discourseName,
+                thumbnailUrl = first.discourseThumbnailUrl,
+                isAudioCleaned = false,
+                language = first.language,
+                slug = null,
+                createdAt = first.createdAt,
+                updatedAt = first.updatedAt,
+                totalTracks = tracksCount
+            )
+    }
+
     enum class LikeToggleResult { SUCCESS, IGNORED, FAILED }
 
     suspend fun getWeeklyDiscourseStats(forceRefresh: Boolean = false): List<Discourse> =
@@ -318,6 +403,7 @@ class DiscourseRepository(
             val update: (Discourse) -> Discourse = { if (it.id == discourseId) it.copy(totalLikes = discourseCount) else it }
             updateCachedRecords(KEY_RECENTLY_PLAYED_DISCOURSES, recentlyPlayedAdapter, update)
             updateCachedRecords(KEY_STATS_DISCOURSES, statsDiscoursesAdapter, update)
+            updateCachedRecords(KEY_STARTER_DISCOURSES, sharedDiscourseListAdapter, update)
         }
         if (audioId != null && audioCount != null) {
             favouritesStore.updateAudioCount(audioId, audioCount)
@@ -523,12 +609,14 @@ class DiscourseRepository(
         private val sharedAudioListAdapter by lazy {
             sharedMoshi.adapter<List<DiscourseAudio>>(Types.newParameterizedType(List::class.java, DiscourseAudio::class.java))
         }
+        private val starterTracksCache = ConcurrentHashMap<String, List<DiscourseAudio>>()
         const val KEY_RECENTLY_PLAYED_DISCOURSES = "osho_api_recently_played_discourses"
         const val KEY_RECENTLY_PLAYED_AUDIOS = "osho_api_recently_played_audios"
         const val KEY_CATALOGUE_LANGUAGE = "osho_api_catalogue_language"
         const val KEY_CATALOGUE_SORT = "osho_api_catalogue_sort"
         const val KEY_STATS_DISCOURSES = "osho_api_stats_discourses"
         const val KEY_STATS_AUDIOS = "osho_api_stats_audios"
+        const val KEY_STARTER_DISCOURSES = "osho_api_starter_discourses"
         const val STATS_CACHE_TTL = 3L * 60L * 60L * 1000L
     }
 }

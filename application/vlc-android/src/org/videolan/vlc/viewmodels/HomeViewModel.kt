@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import org.videolan.medialibrary.interfaces.media.MediaWrapper
+import org.videolan.resources.util.getPackageInfoCompat
 import org.videolan.tools.PLAYBACK_HISTORY
 import org.videolan.tools.Settings
 import org.videolan.vlc.discourse.*
@@ -19,6 +20,13 @@ import org.videolan.vlc.media.MAX_RECENT_PLAYED
 import org.videolan.vlc.media.MediaUtils
 import org.videolan.vlc.media.listeningTime
 import org.videolan.vlc.mediadb.models.ListeningDay
+
+internal val NEW_TO_RAJNEESH_DISCOURSE_IDS = listOf(
+    "8bc2cd2b-a2bc-4619-b89b-cc22b962b04c",
+    "ef097569-1190-478e-9e40-e2225cbfcd71"
+)
+internal const val NEW_USER_INSTALL_WINDOW_MS = 48L * 60L * 60L * 1000L
+internal const val NEW_USER_MAX_RECENT_TRACKS = 2
 
 /** Display snapshots keep mutable medialibrary objects out of diff comparisons. */
 data class HomeTrack(val key: String, val title: String?, val subtitle: String?, val artwork: String?, val audio: DiscourseAudio? = null, val playbackTime: Long = 0L) {
@@ -29,7 +37,10 @@ class HomeViewModel @JvmOverloads constructor(
     application: Application,
     private val historyLoader: (suspend () -> Pair<List<Discourse>, List<HomeTrack>>)? = null,
     private val discourseLoader: (suspend (Boolean) -> List<Discourse>)? = null,
-    private val audioLoader: (suspend (Boolean) -> List<DiscourseAudio>)? = null
+    private val audioLoader: (suspend (Boolean) -> List<DiscourseAudio>)? = null,
+    private val starterLoader: (suspend (Boolean) -> List<Discourse>)? = null,
+    private val firstInstallTimeProvider: () -> Long = { appFirstInstallTime(application) },
+    private val nowProvider: () -> Long = System::currentTimeMillis
 ) : AndroidViewModel(application) {
     private val repository = DiscourseRepository(application)
     private val playback = DiscoursePlaybackStore(application)
@@ -38,12 +49,15 @@ class HomeViewModel @JvmOverloads constructor(
     val recentTracks = MutableLiveData<List<HomeTrack>>(emptyList())
     val weeklyDiscourses = MutableLiveData<List<Discourse>>(emptyList())
     val weeklyTracks = MutableLiveData<List<DiscourseAudio>>(emptyList())
+    val showNewToRajneesh = MutableLiveData(false)
+    val starterDiscourses = MutableLiveData<List<Discourse>>(emptyList())
     val showListeningStats = MutableLiveData(false)
     val weekListeningMs = MutableLiveData(0L)
     val refreshing = MutableLiveData(false)
     var scrollState: android.os.Parcelable? = null
     private var historyJob: Job? = null
     private var statsJob: Job? = null
+    private var starterJob: Job? = null
     private var listeningStatsJob: Job? = null
     private val preferences = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == PLAYBACK_HISTORY || key == "osho_api_recently_played_audios" || key == "osho_api_recently_played_discourses")
@@ -59,6 +73,7 @@ class HomeViewModel @JvmOverloads constructor(
         if (!settings.getBoolean(PLAYBACK_HISTORY, true)) {
             recentDiscourses.value = emptyList()
             recentTracks.value = emptyList()
+            updateNewToRajneeshVisibility(0)
             return
         }
         historyJob = viewModelScope.launch {
@@ -79,8 +94,50 @@ class HomeViewModel @JvmOverloads constructor(
             ensureActive()
             if (recentDiscourses.value != result.first) recentDiscourses.value = result.first
             if (recentTracks.value != result.second) recentTracks.value = result.second
+            updateNewToRajneeshVisibility(result.second.size)
         }
     }
+
+    private fun updateNewToRajneeshVisibility(recentTrackCount: Int) {
+        val visible = shouldShowNewToRajneesh(recentTrackCount, firstInstallTimeProvider(), nowProvider())
+        if (showNewToRajneesh.value != visible) showNewToRajneesh.value = visible
+        if (visible) ensureStarterDiscoursesLoaded()
+    }
+
+    fun ensureStarterDiscoursesLoaded() {
+        if (showNewToRajneesh.value == true && starterDiscourses.value.isNullOrEmpty()) {
+            loadStarterDiscourses(false)
+        }
+    }
+
+    fun loadStarterDiscourses(force: Boolean = false) {
+        if (showNewToRajneesh.value != true) return
+        if (starterJob?.isActive == true) {
+            if (!force) return
+            starterJob?.cancel()
+        }
+        starterJob = viewModelScope.launch {
+            try {
+                if (starterLoader != null) {
+                    val result = starterLoader.invoke(force)
+                    if (starterDiscourses.value != result) starterDiscourses.value = result
+                } else {
+                    repository.getStarterDiscoursesSwr(NEW_TO_RAJNEESH_DISCOURSE_IDS, force)
+                        .flowOn(Dispatchers.IO)
+                        .collect { result ->
+                            if (starterDiscourses.value != result) starterDiscourses.value = result
+                        }
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                /* Keep any visible starter section when a refresh fails. */
+            }
+        }
+    }
+
+    suspend fun loadStarterTracks(discourseId: String): List<DiscourseAudio> =
+        withContext(Dispatchers.IO) { repository.getStarterDiscourseTracks(discourseId) }
 
     fun ensureWeeklyLoaded() {
         if (weeklyDiscourses.value.isNullOrEmpty() && weeklyTracks.value.isNullOrEmpty()) {
@@ -148,10 +205,25 @@ class HomeViewModel @JvmOverloads constructor(
 
     override fun onCleared() {
         settings.unregisterOnSharedPreferenceChangeListener(preferences)
+        starterJob?.cancel()
         listeningStatsJob?.cancel()
         super.onCleared()
     }
 }
+
+internal fun shouldShowNewToRajneesh(
+    recentTrackCount: Int,
+    firstInstallTimeMs: Long,
+    nowMs: Long = System.currentTimeMillis()
+): Boolean {
+    if (recentTrackCount < NEW_USER_MAX_RECENT_TRACKS) return true
+    return firstInstallTimeMs > 0L && (nowMs - firstInstallTimeMs) < NEW_USER_INSTALL_WINDOW_MS
+}
+
+private fun appFirstInstallTime(application: Application): Long =
+    runCatching {
+        application.packageManager.getPackageInfoCompat(application.packageName, 0).firstInstallTime
+    }.getOrDefault(0L)
 
 internal fun hasListeningActivityBeforeToday(days: List<ListeningDay>, today: LocalDate): Boolean {
     val start = today.minusDays(6).toEpochDay()
